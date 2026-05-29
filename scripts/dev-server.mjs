@@ -1,13 +1,49 @@
 import http from "node:http";
 import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import handler from "../api/generate.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 const publicDir = path.join(root, "public");
+
+// Auto-load .env.local (and .env as a fallback) BEFORE importing the handler
+// so process.env.ANTHROPIC_API_KEY is set by the time generate.js reads it.
+async function loadEnvFile(fileName) {
+  const filePath = path.join(root, fileName);
+  try {
+    const text = await readFile(filePath, "utf8");
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq === -1) continue;
+      const key = line.slice(0, eq).trim();
+      let value = line.slice(eq + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      // Don't overwrite values that are already set in the real environment.
+      if (process.env[key] === undefined) {
+        process.env[key] = value;
+      }
+    }
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+await loadEnvFile(".env.local");
+await loadEnvFile(".env");
+
+const { default: handler } = await import("../api/generate.js");
+
 const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || "127.0.0.1";
 
@@ -86,5 +122,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(port, host, () => {
+  const mode = process.env.ANTHROPIC_API_KEY
+    ? `Claude (${process.env.CLAUDE_MODEL || "claude-sonnet-4-6"})`
+    : "Demo (no ANTHROPIC_API_KEY)";
   console.log(`Persona Foundry running at http://${host}:${port}`);
+  console.log(`API mode: ${mode}`);
 });

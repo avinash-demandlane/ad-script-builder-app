@@ -1,13 +1,37 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const DEFAULT_MODEL = "claude-sonnet-4-6";
 const ANTHROPIC_VERSION = "2023-06-01";
 
-async function readJson(relativePath) {
-  const filePath = path.join(process.cwd(), relativePath);
+// Resolve data files relative to this file (works in local dev and on Vercel,
+// where process.cwd() is /var/task and public/ is not in the function bundle).
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DATA_DIR = path.resolve(__dirname, "..", "public", "data");
+
+let cachedPromptLibrary;
+let cachedSeeds;
+
+async function readJsonFromData(fileName) {
+  const filePath = path.join(DATA_DIR, fileName);
   const text = await readFile(filePath, "utf8");
   return JSON.parse(text);
+}
+
+async function loadPromptLibrary() {
+  if (!cachedPromptLibrary) {
+    cachedPromptLibrary = await readJsonFromData("prompt-library.json");
+  }
+  return cachedPromptLibrary;
+}
+
+async function loadSeeds() {
+  if (!cachedSeeds) {
+    cachedSeeds = await readJsonFromData("creative-seeds.json");
+  }
+  return cachedSeeds;
 }
 
 async function parseBody(req) {
@@ -165,8 +189,19 @@ export default async function handler(req, res) {
     return;
   }
 
-  const promptLibrary = await readJson("public/data/prompt-library.json");
-  const seeds = await readJson("public/data/creative-seeds.json");
+  let promptLibrary;
+  let seeds;
+  try {
+    [promptLibrary, seeds] = await Promise.all([loadPromptLibrary(), loadSeeds()]);
+  } catch (error) {
+    respond(res, 500, {
+      ok: false,
+      error: "Failed to load data files",
+      detail: error.message
+    });
+    return;
+  }
+
   const step = body.step || "full_ad";
   const prompt = promptLibrary.steps.find((item) => item.id === step) ?? promptLibrary.steps.find((item) => item.id === "full_ad");
   const state = body.state ?? {};
