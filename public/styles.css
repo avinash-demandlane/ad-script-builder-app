@@ -536,3 +536,33 @@ pre {
   margin-top: 16px;
   flex-wrap: wrap;
 }
+
+/* --- Generate mode: dropdown inputs --- */
+.asb-inputs {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.asb-input-group {
+  display: grid;
+  gap: 6px;
+}
+
+.asb-select {
+  appearance: auto;
+}
+
+.asb-select-helper {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.asb-generate-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
