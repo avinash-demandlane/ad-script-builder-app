@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { validateConfig, assemblerOf } from "../public/lib/config.mjs";
+import { validateConfig } from "../public/lib/config.mjs";
 
 const cfg = JSON.parse(await readFile("public/data/prompt-library.json", "utf8"));
 
@@ -10,7 +10,9 @@ if (!result.ok) {
   process.exit(1);
 }
 
-const assembler = assemblerOf(cfg);
+const sectionCount = cfg.inputSections.length;
+const optionCount = cfg.inputSections.reduce((sum, s) => sum + s.options.length, 0);
+const fieldCount = cfg.outputContract.length;
 console.log(
-  `Checked ${cfg.components.length} components (assembler: ${assembler ? assembler.id : "none"}), ${cfg.outputContract.length} output fields.`
+  `Checked ${sectionCount} input sections (${optionCount} options total), ${fieldCount} output fields.`
 );

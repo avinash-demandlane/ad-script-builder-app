@@ -1,4 +1,4 @@
-import { validateConfig, mergeDraft, assemblerOf, DEFAULT_CONFIG } from "./lib/config.mjs";
+import { validateConfig, mergeDraft, DEFAULT_CONFIG } from "./lib/config.mjs";
 
 const DRAFT_KEY = "asb.draft";
 
@@ -8,7 +8,9 @@ const DRAFT_KEY = "asb.draft";
 const app = {
   config: null,
   shipped: null,
-  runtime: { brief: "", outputs: {}, finalFields: {} },
+  // selections: sectionId -> selected option label; notes: free-text brief;
+  // fields: outputContract key -> generated/edited value. Initialized once in init().
+  runtime: { selections: {}, notes: "", fields: {} },
   mode: "build",
 };
 
@@ -28,7 +30,7 @@ function showBanner(message) {
   els.banner.hidden = false;
 }
 
-// --- Persistence + state helpers (implemented now, used by later tasks) ---
+// --- Persistence + state helpers ---
 
 // Persist ONLY the config (not runtime) as the saved draft.
 function saveDraft() {
@@ -83,36 +85,7 @@ function toast(message) {
   toastTimer = setTimeout(() => node.classList.remove("is-visible"), 2200);
 }
 
-// --- Pipeline helpers ---
-
-// All non-assembler components, in array order (the pipeline).
-function nonAssemblerComponents() {
-  return app.config.components.filter((c) => !c.isAssembler);
-}
-
-function hasOutput(id) {
-  return typeof app.runtime.outputs[id] === "string" && app.runtime.outputs[id].trim() !== "";
-}
-
-// All components EARLIER in array order than `id` with non-empty output -> {title,text}.
-function outputsBefore(id) {
-  const comps = app.config.components;
-  const idx = comps.findIndex((c) => c.id === id);
-  const result = [];
-  for (let i = 0; i < idx; i++) {
-    const c = comps[i];
-    if (c.isAssembler) continue;
-    if (hasOutput(c.id)) result.push({ title: c.title, text: app.runtime.outputs[c.id] });
-  }
-  return result;
-}
-
-// Every non-assembler component with non-empty output -> {title,text}.
-function allOutputs() {
-  return nonAssemblerComponents()
-    .filter((c) => hasOutput(c.id))
-    .map((c) => ({ title: c.title, text: app.runtime.outputs[c.id] }));
-}
+// --- Generate helpers ---
 
 async function callGenerate(payload) {
   const response = await fetch("/api/generate", {
@@ -133,7 +106,24 @@ async function callGenerate(payload) {
   return data;
 }
 
-// --- Build view rendering ---
+// True only when every input section has a non-empty selection.
+function allSectionsSelected() {
+  return app.config.inputSections.every((s) => {
+    const v = app.runtime.selections[s.id];
+    return typeof v === "string" && v !== "";
+  });
+}
+
+// Build priorOutputs ({title,text}) from the current dropdown selections.
+function selectionPriorOutputs() {
+  return app.config.inputSections.map((s) => {
+    const label = app.runtime.selections[s.id];
+    const opt = (s.options || []).find((o) => o.label === label);
+    return { title: s.title, text: label + (opt && opt.detail ? " — " + opt.detail : "") };
+  });
+}
+
+// --- Build view rendering (Generate mode) ---
 // Rebuilds #build-view from config. ALWAYS seeds values from app.runtime (the source
 // of truth, since every edit writes to runtime first), so re-renders never clobber work.
 function renderBuildView() {
@@ -141,41 +131,51 @@ function renderBuildView() {
   if (!root) return;
   root.replaceChildren();
 
-  // Brief
-  const brief = el("textarea", {
-    id: "brief",
-    class: "asb-brief-input",
-    rows: 5,
-    value: app.runtime.brief || "",
-    "aria-label": "Creative brief",
-  });
-  brief.addEventListener("input", () => {
-    app.runtime.brief = brief.value;
-  });
-  const briefBlock = el("section", { class: "asb-brief" }, [
-    el("label", { class: "asb-block-label", for: "brief", text: "Brief" }),
-    brief,
-  ]);
-
-  // Pipeline of non-assembler components
-  const pipeline = el("section", { id: "pipeline", class: "asb-pipeline" });
-  for (const component of nonAssemblerComponents()) {
-    pipeline.append(renderComponentCard(component));
+  // Dropdown inputs, one per inputSection (array order).
+  const inputs = el("section", { id: "inputs", class: "asb-inputs" });
+  for (const section of app.config.inputSections) {
+    inputs.append(renderSectionSelect(section));
   }
 
-  // Final panel (assemble + fields + bulk actions)
+  // Additional notes
+  const notes = el("textarea", {
+    id: "notes",
+    class: "asb-brief-input",
+    rows: 4,
+    value: app.runtime.notes || "",
+    "aria-label": "Additional notes",
+  });
+  notes.addEventListener("input", () => {
+    app.runtime.notes = notes.value;
+  });
+  const notesBlock = el("section", { class: "asb-brief" }, [
+    el("label", { class: "asb-block-label", for: "notes", text: "Additional notes" }),
+    notes,
+  ]);
+
+  // Generate button — disabled until every section is selected.
+  const generateBtn = el("button", {
+    type: "button",
+    id: "generate-ad",
+    class: "asb-btn asb-btn-primary",
+    text: "Generate Full Ad",
+  });
+  generateBtn.disabled = !allSectionsSelected();
+  generateBtn.addEventListener("click", () => handleGenerateAd(generateBtn));
+
+  const genStatus = el("div", {
+    id: "generate-status",
+    class: "asb-card-status",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
+  });
+
+  // Final panel: fields + raw fallback + bulk actions.
   const fields = el("div", { id: "fields", class: "asb-fields" });
   for (const field of app.config.outputContract) {
     fields.append(renderField(field));
   }
-
-  const assembleBtn = el("button", {
-    type: "button",
-    id: "assemble",
-    class: "asb-btn asb-btn-primary",
-    text: "Assemble full ad",
-  });
-  assembleBtn.addEventListener("click", () => handleAssemble(assembleBtn));
 
   const assembleRaw = el("div", { id: "assemble-raw", class: "asb-assemble-raw", hidden: true });
 
@@ -191,55 +191,64 @@ function renderBuildView() {
   exportBrief.addEventListener("click", handleExportBrief);
 
   const finalPanel = el("section", { id: "final-panel", class: "asb-final" }, [
-    el("div", { class: "asb-final-head" }, [
-      el("h2", { class: "asb-block-label", text: "Final ad fields" }),
-      assembleBtn,
-    ]),
+    el("div", { class: "asb-final-head" }, [el("h2", { class: "asb-block-label", text: "Final ad fields" })]),
     assembleRaw,
     fields,
     el("div", { class: "asb-final-actions" }, [copyAll, exportBrief]),
   ]);
 
-  root.append(briefBlock, pipeline, finalPanel);
+  root.append(
+    inputs,
+    notesBlock,
+    el("div", { class: "asb-generate-bar" }, [generateBtn]),
+    genStatus,
+    finalPanel
+  );
 }
 
-function renderComponentCard(component) {
-  const card = el("article", { class: "component-card", dataset: { id: component.id } });
+// A labeled <select> for one input section. First option is a disabled placeholder.
+function renderSectionSelect(section) {
+  const selectId = `select-${section.id}`;
+  const current = app.runtime.selections[section.id] || "";
 
-  const generateBtn = el("button", {
-    type: "button",
-    class: "generate asb-btn asb-btn-primary",
-    text: "Generate",
+  const placeholder = el("option", { value: "", text: "Select…", disabled: true });
+  if (current === "") placeholder.selected = true;
+
+  const options = [placeholder];
+  for (const opt of section.options || []) {
+    const o = el("option", { value: opt.label, text: opt.label });
+    if (opt.label === current) o.selected = true;
+    options.push(o);
+  }
+
+  const select = el("select", {
+    id: selectId,
+    class: "asb-select",
+    dataset: { section: section.id },
+    "aria-label": section.title,
+  }, options);
+
+  // Helper text showing the selected option's detail.
+  const helper = el("p", { class: "asb-select-helper", role: "note" });
+  const setHelper = (label) => {
+    const opt = (section.options || []).find((o) => o.label === label);
+    helper.textContent = opt && opt.detail ? opt.detail : "";
+    helper.hidden = !(opt && opt.detail);
+  };
+  setHelper(current);
+
+  select.addEventListener("change", () => {
+    app.runtime.selections[section.id] = select.value;
+    setHelper(select.value);
+    const generateBtn = document.querySelector("#generate-ad");
+    if (generateBtn) generateBtn.disabled = !allSectionsSelected();
   });
 
-  const status = el("div", { class: "asb-card-status", role: "status", "aria-live": "polite", hidden: true });
-
-  const outputId = `output-${component.id}`;
-  const output = el("textarea", {
-    class: "output",
-    id: outputId,
-    rows: 6,
-    value: app.runtime.outputs[component.id] || "",
-    "aria-label": `${component.title} output`,
-  });
-  output.addEventListener("input", () => {
-    app.runtime.outputs[component.id] = output.value;
-  });
-
-  generateBtn.addEventListener("click", () =>
-    handleGenerate(component, { card, generateBtn, status, output })
-  );
-
-  card.append(
-    el("div", { class: "asb-card-head" }, [
-      el("h3", { class: "asb-card-title", text: component.title }),
-      generateBtn,
-    ]),
-    status,
-    el("label", { class: "asb-sr-only", for: outputId, text: `${component.title} output` }),
-    output
-  );
-  return card;
+  return el("div", { class: "asb-input-group" }, [
+    el("label", { class: "asb-block-label", for: selectId, text: section.title }),
+    select,
+    helper,
+  ]);
 }
 
 function renderField(field) {
@@ -250,16 +259,16 @@ function renderField(field) {
     class: "field-value",
     id: valueId,
     rows: 2,
-    value: app.runtime.finalFields[field.key] || "",
+    value: app.runtime.fields[field.key] || "",
     "aria-label": field.label,
   });
   value.addEventListener("input", () => {
-    app.runtime.finalFields[field.key] = value.value;
+    app.runtime.fields[field.key] = value.value;
   });
 
   const copyBtn = el("button", { type: "button", class: "copy asb-btn asb-btn-mini", text: "Copy" });
   copyBtn.addEventListener("click", () => {
-    copyText(app.runtime.finalFields[field.key] || value.value || "");
+    copyText(app.runtime.fields[field.key] || value.value || "");
   });
 
   const rerollBtn = el("button", { type: "button", class: "reroll asb-btn asb-btn-mini", text: "Reroll" });
@@ -277,58 +286,27 @@ function renderField(field) {
 
 // --- Actions ---
 
-async function handleGenerate(component, refs) {
-  const { generateBtn, status, output } = refs;
-  generateBtn.disabled = true;
-  generateBtn.classList.add("is-pending");
-  const prevLabel = generateBtn.textContent;
-  generateBtn.textContent = "Generating…";
-  status.hidden = false;
-  status.classList.remove("is-error");
-  status.replaceChildren(document.createTextNode("Generating…"));
-
-  try {
-    const data = await callGenerate({
-      system: component.systemPrompt,
-      context: {
-        guardrails: app.config.globalGuardrails,
-        brief: app.runtime.brief,
-        priorOutputs: outputsBefore(component.id),
-      },
-    });
-    const text = typeof data.text === "string" ? data.text : "";
-    app.runtime.outputs[component.id] = text;
-    output.value = text;
-    status.hidden = true;
-    status.replaceChildren();
-  } catch (error) {
-    status.hidden = false;
-    status.classList.add("is-error");
-    const retry = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Retry" });
-    retry.addEventListener("click", () => handleGenerate(component, refs));
-    status.replaceChildren(el("span", { text: `Error: ${error.message} ` }), retry);
-  } finally {
-    generateBtn.disabled = false;
-    generateBtn.classList.remove("is-pending");
-    generateBtn.textContent = prevLabel;
-  }
-}
-
-async function handleAssemble(button) {
-  const assembler = assemblerOf(app.config);
-  if (!assembler) return;
+async function handleGenerateAd(button) {
+  if (!allSectionsSelected()) return;
+  const status = document.querySelector("#generate-status");
   const rawBox = document.querySelector("#assemble-raw");
   button.disabled = true;
+  button.classList.add("is-pending");
   const prevLabel = button.textContent;
-  button.textContent = "Assembling…";
+  button.textContent = "Generating…";
+  if (status) {
+    status.hidden = false;
+    status.classList.remove("is-error");
+    status.replaceChildren(document.createTextNode("Generating full ad…"));
+  }
 
   try {
     const data = await callGenerate({
-      system: assembler.systemPrompt,
+      system: app.config.assemblerPrompt,
       context: {
         guardrails: app.config.globalGuardrails,
-        brief: app.runtime.brief,
-        priorOutputs: allOutputs(),
+        brief: app.runtime.notes,
+        priorOutputs: selectionPriorOutputs(),
       },
       fields: app.config.outputContract,
     });
@@ -349,24 +327,28 @@ async function handleAssemble(button) {
         );
       }
     }
+    if (status) {
+      status.hidden = true;
+      status.replaceChildren();
+    }
   } catch (error) {
-    if (rawBox) {
-      rawBox.hidden = false;
+    // Inline error + Retry. Don't lose other state.
+    if (status) {
+      status.hidden = false;
+      status.classList.add("is-error");
       const retry = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Retry" });
-      retry.addEventListener("click", () => handleAssemble(button));
-      rawBox.replaceChildren(
-        el("p", { class: "asb-raw-notice is-error", text: `Assemble failed: ${error.message} ` }),
-        retry
-      );
+      retry.addEventListener("click", () => handleGenerateAd(button));
+      status.replaceChildren(el("span", { text: `Error: ${error.message} ` }), retry);
     }
   } finally {
-    button.disabled = false;
+    button.disabled = !allSectionsSelected();
+    button.classList.remove("is-pending");
     button.textContent = prevLabel;
   }
 }
 
 // Fill field value boxes + runtime from parsed. With { clearMissing: true } (full
-// assemble) every outputContract field is set to its parsed value or cleared to ""
+// generate) every outputContract field is set to its parsed value or cleared to ""
 // when absent; otherwise keys missing from parsed are left untouched.
 function applyParsedToFields(parsed, { clearMissing = false } = {}) {
   for (const field of app.config.outputContract) {
@@ -377,7 +359,7 @@ function applyParsedToFields(parsed, { clearMissing = false } = {}) {
       const raw = parsed[field.key];
       text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
     }
-    app.runtime.finalFields[field.key] = text;
+    app.runtime.fields[field.key] = text;
     const box = document.querySelector(`.field[data-key="${cssEscape(field.key)}"] .field-value`);
     if (box) box.value = text;
   }
@@ -385,26 +367,28 @@ function applyParsedToFields(parsed, { clearMissing = false } = {}) {
 
 async function handleReroll(field, refs) {
   const { value, rerollBtn } = refs;
-  const assembler = assemblerOf(app.config);
-  if (!assembler) return;
+  if (!allSectionsSelected()) {
+    toast("Select every dropdown before rerolling");
+    return;
+  }
   rerollBtn.disabled = true;
   const prevLabel = rerollBtn.textContent;
   rerollBtn.textContent = "…";
 
   try {
     const data = await callGenerate({
-      system: assembler.systemPrompt,
+      system: app.config.assemblerPrompt,
       context: {
         guardrails: app.config.globalGuardrails,
-        brief: app.runtime.brief,
-        priorOutputs: allOutputs(),
+        brief: app.runtime.notes,
+        priorOutputs: selectionPriorOutputs(),
       },
       fields: [field],
     });
     if (data.parsed && typeof data.parsed === "object" && field.key in data.parsed) {
       const raw = data.parsed[field.key];
       const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
-      app.runtime.finalFields[field.key] = text;
+      app.runtime.fields[field.key] = text;
       value.value = text;
     } else {
       toast(`Reroll: no value returned for ${field.label}`);
@@ -433,7 +417,7 @@ async function copyText(text) {
 function handleCopyAll() {
   const parts = [];
   for (const field of app.config.outputContract) {
-    const value = app.runtime.finalFields[field.key];
+    const value = app.runtime.fields[field.key];
     if (value && value.trim() !== "") parts.push(`${field.label}:\n${value}\n\n`);
   }
   copyText(parts.join(""));
@@ -442,7 +426,7 @@ function handleCopyAll() {
 function handleExportBrief() {
   let markdown = "";
   for (const field of app.config.outputContract) {
-    const value = app.runtime.finalFields[field.key];
+    const value = app.runtime.fields[field.key];
     if (value && value.trim() !== "") markdown += `# ${field.label}\n\n${value}\n\n`;
   }
   if (markdown.trim() === "") {
@@ -466,12 +450,6 @@ function cssEscape(value) {
 
 // --- Edit-config view rendering ---
 
-// Refresh the dirty banner + persist the current config. Called after every edit.
-function persistEdit() {
-  saveDraft();
-  refreshDirty();
-}
-
 // Update the dedicated dirty indicator without rebuilding any view. This drives
 // ONLY #dirty-indicator and never touches #banner, so transient notices/errors
 // shown via showBanner are never clobbered by dirty-state changes.
@@ -487,15 +465,23 @@ function refreshDirty() {
   }
 }
 
-// Build a unique component id from a base, avoiding existing ids.
-function uniqueComponentId() {
-  const used = new Set(app.config.components.map((c) => c.id));
-  let n = 1;
-  while (used.has(`component-${n}`)) n += 1;
-  return `component-${n}`;
+// Persist the current config draft and refresh the dirty indicator, without
+// rebuilding any view (so focus/caret is preserved during text edits).
+function persistEdit() {
+  saveDraft();
+  refreshDirty();
 }
 
-// Build a unique field key, avoiding existing keys.
+// Build a unique section id from a base slug, avoiding collisions with existing
+// section ids (validateConfig rejects duplicate ids).
+function uniqueSectionId() {
+  const used = new Set(app.config.inputSections.map((s) => s.id));
+  let n = 1;
+  while (used.has(`section-${n}`)) n += 1;
+  return `section-${n}`;
+}
+
+// Build a unique field key, avoiding collisions with existing output keys.
 function uniqueFieldKey() {
   const used = new Set(app.config.outputContract.map((f) => f.key));
   let n = 1;
@@ -507,15 +493,16 @@ function renderEditView() {
   const root = els.editView;
   if (!root) return;
   root.replaceChildren();
-
   root.append(
     renderConfigBar(),
-    renderComponentsEditor(),
-    renderSchemaEditor(),
-    renderDefaultsEditor()
+    renderSectionsEditor(),
+    renderAssemblerEditor(),
+    renderOutputContractEditor(),
+    renderGuardrailsEditor()
   );
 }
 
+// --- Config bar: export / import / revert ---
 function renderConfigBar() {
   const exportBtn = el("button", {
     type: "button",
@@ -532,11 +519,7 @@ function renderConfigBar() {
     class: "asb-sr-only",
   });
   importInput.addEventListener("change", handleImportConfig);
-  const importLabel = el("label", {
-    class: "asb-btn",
-    for: "import-config",
-    text: "Import config",
-  });
+  const importLabel = el("label", { class: "asb-btn", for: "import-config", text: "Import config" });
 
   const revertBtn = el("button", {
     type: "button",
@@ -554,187 +537,273 @@ function renderConfigBar() {
   ]);
 }
 
-function renderComponentsEditor() {
+// --- Sections + options editor ---
+function renderSectionsEditor() {
   const list = el("div", { class: "asb-edit-list" });
-  const comps = app.config.components;
-  comps.forEach((component, index) => {
-    list.append(renderComponentEditorRow(component, index));
+  const sections = app.config.inputSections;
+  sections.forEach((section, index) => {
+    list.append(renderSectionEditorRow(section, index));
   });
 
-  const addBtn = el("button", {
-    type: "button",
-    class: "asb-btn",
-    text: "Add component",
-  });
+  const addBtn = el("button", { type: "button", class: "asb-btn", text: "Add section" });
   addBtn.addEventListener("click", () => {
-    const assemblerIndex = app.config.components.findIndex((c) => c.isAssembler);
-    const newComponent = { id: uniqueComponentId(), title: "New Component", systemPrompt: "" };
-    const insertAt = assemblerIndex === -1 ? app.config.components.length : assemblerIndex;
-    app.config.components.splice(insertAt, 0, newComponent);
+    app.config.inputSections.push({
+      id: uniqueSectionId(),
+      title: "New Section",
+      options: [{ label: "Option 1", detail: "" }],
+    });
     persistEdit();
     renderEditView();
   });
 
   return el("section", { class: "asb-edit-section" }, [
-    el("h2", { class: "asb-block-label", text: "Components" }),
+    el("h2", { class: "asb-block-label", text: "Input sections" }),
     list,
     el("div", { class: "asb-edit-section-actions" }, [addBtn]),
   ]);
 }
 
-function renderComponentEditorRow(component, index) {
-  const comps = app.config.components;
-  const titleId = `edit-comp-title-${component.id}`;
-  const promptId = `edit-comp-prompt-${component.id}`;
+function renderSectionEditorRow(section, index) {
+  const sections = app.config.inputSections;
+  const titleId = `edit-section-title-${section.id}`;
 
   const titleInput = el("input", {
     type: "text",
     id: titleId,
     class: "asb-edit-input",
-    value: component.title,
-    "aria-label": "Component title",
+    value: section.title,
+    "aria-label": "Section title",
   });
   titleInput.addEventListener("input", () => {
-    component.title = titleInput.value;
+    section.title = titleInput.value;
     persistEdit();
   });
 
-  const promptArea = el("textarea", {
-    id: promptId,
-    class: "asb-edit-textarea",
-    rows: 4,
-    value: component.systemPrompt,
-    "aria-label": "Component system prompt",
-  });
-  promptArea.addEventListener("input", () => {
-    component.systemPrompt = promptArea.value;
-    persistEdit();
-  });
-
+  // Reorder ↑/↓ — swap with neighbor in the inputSections array.
   const upBtn = el("button", {
     type: "button",
     class: "asb-btn asb-btn-mini",
     text: "↑",
-    "aria-label": "Move component up",
-    disabled: index === 0,
+    "aria-label": "Move section up",
   });
-  upBtn.addEventListener("click", () => {
-    if (index === 0) return;
-    [comps[index - 1], comps[index]] = [comps[index], comps[index - 1]];
-    persistEdit();
-    renderEditView();
-  });
-
-  const downBtn = el("button", {
-    type: "button",
-    class: "asb-btn asb-btn-mini",
-    text: "↓",
-    "aria-label": "Move component down",
-    disabled: index === comps.length - 1,
-  });
-  downBtn.addEventListener("click", () => {
-    if (index === comps.length - 1) return;
-    [comps[index + 1], comps[index]] = [comps[index], comps[index + 1]];
-    persistEdit();
-    renderEditView();
-  });
-
-  const deleteBtn = el("button", {
-    type: "button",
-    class: "asb-btn asb-btn-mini",
-    text: "Delete",
-  });
-  if (component.isAssembler) {
-    deleteBtn.disabled = true;
-    deleteBtn.title = "Can't delete the assembler — mark another component as the assembler first";
+  if (index === 0) {
+    upBtn.disabled = true;
   } else {
-    deleteBtn.addEventListener("click", () => {
-      const i = app.config.components.indexOf(component);
-      if (i === -1) return;
-      app.config.components.splice(i, 1);
+    upBtn.addEventListener("click", () => {
+      const i = sections.indexOf(section);
+      if (i <= 0) return;
+      [sections[i - 1], sections[i]] = [sections[i], sections[i - 1]];
       persistEdit();
       renderEditView();
     });
   }
 
-  const badge = component.isAssembler
-    ? el("span", { class: "asb-edit-badge", text: "Assembler" })
-    : null;
-
-  return el("article", { class: "asb-edit-row", dataset: { id: component.id } }, [
-    el("div", { class: "asb-edit-row-head" }, [
-      el("label", { class: "asb-sr-only", for: titleId, text: "Component title" }),
-      titleInput,
-      badge,
-      el("div", { class: "asb-edit-row-actions" }, [upBtn, downBtn, deleteBtn]),
-    ]),
-    el("label", { class: "asb-sr-only", for: promptId, text: "Component system prompt" }),
-    promptArea,
-  ]);
-}
-
-function renderSchemaEditor() {
-  const list = el("div", { class: "asb-edit-list" });
-  const fields = app.config.outputContract;
-  fields.forEach((field) => {
-    list.append(renderFieldEditorRow(field));
-  });
-
-  const addBtn = el("button", {
+  const downBtn = el("button", {
     type: "button",
-    class: "asb-btn",
-    text: "Add field",
+    class: "asb-btn asb-btn-mini",
+    text: "↓",
+    "aria-label": "Move section down",
   });
-  addBtn.addEventListener("click", () => {
-    app.config.outputContract.push({ key: uniqueFieldKey(), label: "New Field", description: "" });
+  if (index === sections.length - 1) {
+    downBtn.disabled = true;
+  } else {
+    downBtn.addEventListener("click", () => {
+      const i = sections.indexOf(section);
+      if (i === -1 || i >= sections.length - 1) return;
+      [sections[i + 1], sections[i]] = [sections[i], sections[i + 1]];
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete section",
+  });
+  if (sections.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one section";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (app.config.inputSections.length <= 1) return;
+      const i = app.config.inputSections.indexOf(section);
+      if (i === -1) return;
+      app.config.inputSections.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const optionsList = el("div", { class: "asb-edit-options" });
+  section.options.forEach((option) => {
+    optionsList.append(renderOptionEditorRow(section, option));
+  });
+
+  const addOptionBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Add option" });
+  addOptionBtn.addEventListener("click", () => {
+    section.options.push({ label: "New Option", detail: "" });
     persistEdit();
     renderEditView();
   });
 
-  const section = el("section", { class: "asb-edit-section" }, [
-    el("h2", { class: "asb-block-label", text: "Output schema" }),
-    list,
-    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
-  ]);
+  const row = el(
+    "article",
+    { class: "asb-edit-row asb-edit-section-row", dataset: { section: section.id } },
+    [
+      el("div", { class: "asb-edit-row-head" }, [
+        el("label", { class: "asb-sr-only", for: titleId, text: "Section title" }),
+        titleInput,
+        el("div", { class: "asb-edit-row-actions" }, [upBtn, downBtn, deleteBtn]),
+      ]),
+      el("span", { class: "asb-edit-mini-label", text: "options" }),
+      optionsList,
+      el("div", { class: "asb-edit-section-actions" }, [addOptionBtn]),
+    ]
+  );
 
-  // Seed inline key-warning state on initial render of the schema editor.
-  refreshFieldKeyWarnings(section);
-  return section;
+  // Seed inline label-warning state for this section's options.
+  refreshOptionLabelWarnings(section, row);
+  return row;
 }
 
-// Recompute the empty/duplicate-key warning state for every field-key input in
-// the schema editor, without rebuilding any inputs (so focus/caret is preserved).
-// `scope` defaults to the live edit view. Inline feedback only — never blocks
-// typing or saveDraft; Export's validateConfig still hard-blocks on these.
-function refreshFieldKeyWarnings(scope) {
-  const root = scope || els.editView;
+function renderOptionEditorRow(section, option) {
+  const labelInput = el("input", {
+    type: "text",
+    class: "asb-edit-input asb-edit-option-label-input",
+    value: option.label,
+    "aria-label": "Option label",
+  });
+  const detailInput = el("textarea", {
+    class: "asb-edit-textarea asb-edit-option-detail-input",
+    rows: 2,
+    value: option.detail || "",
+    "aria-label": "Option detail",
+  });
+  const warning = el("p", { class: "asb-edit-field-warning", role: "note", hidden: true });
+
+  labelInput.addEventListener("input", () => {
+    option.label = labelInput.value;
+    persistEdit();
+    // Recompute warnings across this section (a change may resolve/create dups).
+    refreshOptionLabelWarnings(section);
+  });
+  detailInput.addEventListener("input", () => {
+    option.detail = detailInput.value;
+    persistEdit();
+  });
+
+  const deleteBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Delete option" });
+  if (section.options.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one option";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (section.options.length <= 1) return;
+      const i = section.options.indexOf(option);
+      if (i === -1) return;
+      section.options.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  return el("div", { class: "asb-edit-option-row" }, [
+    el("div", { class: "asb-edit-option-inputs" }, [
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("span", { class: "asb-edit-mini-label", text: "label" }),
+        labelInput,
+        warning,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("span", { class: "asb-edit-mini-label", text: "detail" }),
+        detailInput,
+      ]),
+    ]),
+    el("div", { class: "asb-edit-row-actions" }, [deleteBtn]),
+  ]);
+}
+
+// Recompute the empty/duplicate-label warning state for one section's option
+// rows, without rebuilding inputs (preserves focus/caret). Inline feedback only:
+// never blocks typing or saveDraft. Export's validateConfig still hard-blocks.
+function refreshOptionLabelWarnings(section, scope) {
+  const root =
+    scope ||
+    (els.editView &&
+      els.editView.querySelector(`.asb-edit-section-row[data-section="${cssEscape(section.id)}"]`));
   if (!root) return;
 
-  // Count occurrences of each non-empty, trimmed key to detect collisions.
+  // Count occurrences of each non-empty, trimmed label within this section.
   const counts = new Map();
-  for (const field of app.config.outputContract) {
-    const k = (field.key || "").trim();
+  for (const opt of section.options) {
+    const k = (opt.label || "").trim();
     if (k === "") continue;
     counts.set(k, (counts.get(k) || 0) + 1);
   }
 
-  for (const row of root.querySelectorAll(".asb-edit-field-row")) {
-    const input = row.querySelector(".asb-edit-field-key-input");
-    const warning = row.querySelector(".asb-edit-field-warning");
-    if (!input || !warning) continue;
-    const raw = input.value;
-    const trimmed = raw.trim();
-    const invalid = trimmed === "" || (counts.get(trimmed) || 0) > 1;
-    if (invalid) {
+  const rows = root.querySelectorAll(".asb-edit-option-row");
+  rows.forEach((rowNode) => {
+    const input = rowNode.querySelector(".asb-edit-option-label-input");
+    const warning = rowNode.querySelector(".asb-edit-field-warning");
+    if (!input || !warning) return;
+    const trimmed = (input.value || "").trim();
+    const isEmpty = trimmed === "";
+    const isDup = !isEmpty && (counts.get(trimmed) || 0) > 1;
+    if (isEmpty || isDup) {
       input.setAttribute("aria-invalid", "true");
-      warning.textContent = "Duplicate or empty key — fix before exporting";
+      warning.textContent = isEmpty
+        ? "Label can't be empty — fix before exporting"
+        : "Duplicate label in this section — fix before exporting";
       warning.hidden = false;
     } else {
       input.removeAttribute("aria-invalid");
       warning.textContent = "";
       warning.hidden = true;
     }
-  }
+  });
+}
+
+// --- Assembler prompt editor ---
+function renderAssemblerEditor() {
+  const textarea = el("textarea", {
+    id: "edit-assembler-prompt",
+    class: "asb-edit-textarea",
+    rows: 8,
+    value: app.config.assemblerPrompt || "",
+    "aria-label": "Assembler prompt",
+  });
+  textarea.addEventListener("input", () => {
+    app.config.assemblerPrompt = textarea.value;
+    persistEdit();
+  });
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Assembler prompt" }),
+    el("label", { class: "asb-sr-only", for: "edit-assembler-prompt", text: "Assembler prompt" }),
+    textarea,
+  ]);
+}
+
+// --- Output contract editor ---
+function renderOutputContractEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const fields = app.config.outputContract;
+  fields.forEach((field) => {
+    list.append(renderFieldEditorRow(field));
+  });
+
+  const addBtn = el("button", { type: "button", class: "asb-btn", text: "Add field" });
+  addBtn.addEventListener("click", () => {
+    app.config.outputContract.push({ key: uniqueFieldKey(), label: "New Field", description: "" });
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Output contract" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
 }
 
 function renderFieldEditorRow(field) {
@@ -746,22 +815,13 @@ function renderFieldEditorRow(field) {
   const keyInput = el("input", {
     type: "text",
     id: keyId,
-    class: "asb-edit-input asb-edit-field-key-input",
+    class: "asb-edit-input",
     value: field.key,
     "aria-label": "Field key",
-  });
-  const keyWarning = el("div", {
-    class: "asb-edit-field-warning",
-    role: "status",
-    "aria-live": "polite",
-    hidden: true,
   });
   keyInput.addEventListener("input", () => {
     field.key = keyInput.value;
     persistEdit();
-    // Recompute warnings across all rows (this key change may resolve or create
-    // a collision elsewhere) without rebuilding inputs, so focus isn't lost.
-    refreshFieldKeyWarnings();
   });
 
   const labelInput = el("input", {
@@ -788,11 +848,7 @@ function renderFieldEditorRow(field) {
     persistEdit();
   });
 
-  const deleteBtn = el("button", {
-    type: "button",
-    class: "asb-btn asb-btn-mini",
-    text: "Delete",
-  });
+  const deleteBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Delete" });
   if (fields.length <= 1) {
     deleteBtn.disabled = true;
     deleteBtn.title = "Keep at least one output field";
@@ -813,7 +869,6 @@ function renderFieldEditorRow(field) {
         el("label", { class: "asb-sr-only", for: keyId, text: "Field key" }),
         el("span", { class: "asb-edit-mini-label", text: "key" }),
         keyInput,
-        keyWarning,
       ]),
       el("div", { class: "asb-edit-field-cell" }, [
         el("label", { class: "asb-sr-only", for: labelId, text: "Field label" }),
@@ -830,11 +885,12 @@ function renderFieldEditorRow(field) {
   ]);
 }
 
-function renderDefaultsEditor() {
+// --- Global guardrails editor ---
+function renderGuardrailsEditor() {
   const guardrails = el("textarea", {
     id: "edit-guardrails",
     class: "asb-edit-textarea",
-    rows: 6,
+    rows: 8,
     value: app.config.globalGuardrails || "",
     "aria-label": "Global guardrails",
   });
@@ -842,30 +898,14 @@ function renderDefaultsEditor() {
     app.config.globalGuardrails = guardrails.value;
     persistEdit();
   });
-
-  const starterBrief = el("textarea", {
-    id: "edit-starter-brief",
-    class: "asb-edit-textarea",
-    rows: 6,
-    value: app.config.starterBrief || "",
-    "aria-label": "Starter brief",
-  });
-  starterBrief.addEventListener("input", () => {
-    app.config.starterBrief = starterBrief.value;
-    persistEdit();
-  });
-
   return el("section", { class: "asb-edit-section" }, [
-    el("h2", { class: "asb-block-label", text: "Guardrails & brief defaults" }),
-    el("label", { class: "asb-block-label", for: "edit-guardrails", text: "Global guardrails" }),
+    el("h2", { class: "asb-block-label", text: "Global guardrails" }),
+    el("label", { class: "asb-sr-only", for: "edit-guardrails", text: "Global guardrails" }),
     guardrails,
-    el("label", { class: "asb-block-label", for: "edit-starter-brief", text: "Starter brief" }),
-    starterBrief,
   ]);
 }
 
 // --- Config bar actions ---
-
 function handleExportConfig() {
   const result = validateConfig(app.config);
   if (!result.ok) {
@@ -1000,10 +1040,12 @@ async function init() {
     showBanner("Saved draft was invalid and has been ignored");
   }
   app.config = candidate;
+
+  // Initialize transient runtime state ONCE here (never in render).
   app.runtime = {
-    brief: app.config.starterBrief || "",
-    outputs: {}, // componentId -> generated text
-    finalFields: {}, // fieldKey -> value
+    selections: {}, // sectionId -> selected option label
+    notes: "", // additional free-text notes
+    fields: {}, // outputContract key -> value
   };
   app.mode = "build";
 

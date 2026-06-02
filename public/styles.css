@@ -336,6 +336,35 @@ pre {
   color: #b42318;
 }
 
+/* Options editor (nested inside each section row) */
+.asb-edit-options {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 10px;
+}
+
+.asb-edit-option-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--paper-strong);
+}
+
+.asb-edit-option-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr);
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.asb-edit-option-detail-input {
+  min-height: 60px;
+}
+
 @media (max-width: 680px) {
   .asb-edit-field-row {
     flex-direction: column;
@@ -343,6 +372,15 @@ pre {
   }
 
   .asb-edit-field-inputs {
+    grid-template-columns: 1fr;
+  }
+
+  .asb-edit-option-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .asb-edit-option-inputs {
     grid-template-columns: 1fr;
   }
 }
@@ -534,5 +572,35 @@ pre {
   display: flex;
   gap: 10px;
   margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+/* --- Generate mode: dropdown inputs --- */
+.asb-inputs {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.asb-input-group {
+  display: grid;
+  gap: 6px;
+}
+
+.asb-select {
+  appearance: auto;
+}
+
+.asb-select-helper {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.asb-generate-bar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
   flex-wrap: wrap;
 }
