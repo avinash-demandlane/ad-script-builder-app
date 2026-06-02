@@ -178,7 +178,6 @@ export function validateConfig(cfg) {
   if (!cfg || typeof cfg !== "object") return { ok: false, errors: ["config is not an object"] };
   if (typeof cfg.globalGuardrails !== "string") errors.push("globalGuardrails must be a string");
   if (typeof cfg.assemblerPrompt !== "string" || !cfg.assemblerPrompt) errors.push("assemblerPrompt must be a non-empty string");
-  if (cfg.starterBrief != null && typeof cfg.starterBrief !== "string") errors.push("starterBrief must be a string when present");
   const sections = Array.isArray(cfg.inputSections) ? cfg.inputSections : null;
   if (!sections || sections.length === 0) {
     errors.push("inputSections must be a non-empty array");

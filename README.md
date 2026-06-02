@@ -48,7 +48,8 @@ The config (`public/data/prompt-library.json`) has this shape:
    guardrails + notes (brief) + selected option labels/details (as `priorOutputs`),
    and the output-contract `fields` to `/api/generate` in one Claude call.
 4. The response comes back as a structured object keyed by the output-contract
-   field keys, rendered as the finished ad package. Each field supports **copy**.
+   field keys, rendered as the finished ad package. Each field supports **copy**
+   and **reroll** (regenerate just that field), plus **copy all** and **export brief** (.md).
 
 ### Edit-config mode
 
