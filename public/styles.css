@@ -911,10 +911,191 @@ pre {
   font-size: 0.9rem;
 }
 
-#build-view,
 #edit-view {
   border: 1px dashed var(--line);
   border-radius: var(--radius);
   padding: 28px;
   color: var(--muted);
+}
+
+/* --- Build mode (Task 6) --- */
+.asb-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.asb-block-label {
+  display: block;
+  margin: 0 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.74rem;
+  font-weight: 900;
+  color: var(--muted);
+}
+
+.asb-btn {
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--white);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.asb-btn:hover {
+  background: var(--paper-strong);
+}
+
+.asb-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.asb-btn-primary {
+  background: var(--red);
+  color: var(--white);
+  border-color: var(--red);
+  box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.18);
+}
+
+.asb-btn-primary:hover {
+  background: var(--red);
+  filter: brightness(1.05);
+}
+
+.asb-btn-mini {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 0.8rem;
+}
+
+.asb-brief {
+  margin-bottom: 22px;
+}
+
+.asb-brief-input {
+  min-height: 110px;
+}
+
+.asb-pipeline {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.component-card {
+  border: 1px solid var(--line-strong);
+  border-left-width: 6px;
+  border-left-color: var(--teal);
+  border-radius: var(--radius);
+  background: var(--white);
+  padding: 14px;
+}
+
+.asb-card-head,
+.asb-final-head,
+.field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.asb-card-title {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.asb-card-status {
+  margin: 10px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: var(--paper-strong);
+  font-size: 0.86rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.asb-card-status.is-error {
+  background: var(--red);
+}
+
+.component-card .output {
+  margin-top: 10px;
+  min-height: 130px;
+}
+
+.asb-final {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--paper-strong);
+  padding: 16px;
+}
+
+.asb-final-head {
+  margin-bottom: 14px;
+}
+
+.asb-final-head h2 {
+  margin: 0;
+}
+
+.asb-assemble-raw {
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+
+.asb-raw-notice {
+  margin: 0 0 8px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.asb-raw-notice.is-error {
+  color: var(--red);
+}
+
+.asb-fields {
+  display: grid;
+  gap: 12px;
+}
+
+.field-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 0.78rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.field-value {
+  margin-top: 6px;
+  min-height: 54px;
+}
+
+.asb-final-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+  flex-wrap: wrap;
 }
