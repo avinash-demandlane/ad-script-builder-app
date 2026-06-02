@@ -1012,6 +1012,3 @@ async function init() {
 }
 
 init();
-
-// Temporary global handle for verification; a later task may remove it.
-window.__asb = app;

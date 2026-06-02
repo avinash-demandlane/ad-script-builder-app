@@ -1,5 +1,5 @@
 {
-  "updated": "2026-05-29",
+  "updated": "2026-06-02",
   "globalGuardrails": "- Use the provided source sheet and current decision state as the source of truth.\n- Frame benefit amounts with qualifiers such as 'up to' and 'may qualify'.\n- Do not guarantee approval, benefit amount, legal outcome, or medical eligibility.\n- Keep the offer clear: answer a few questions, see if the user may qualify, and speak with or get matched with a specialist.\n- Avoid shame. Treat disability, illness, age, and financial stress with respect.\n- Return valid JSON only. No markdown, no commentary outside JSON.\n\nBrand: DisabilityPath (SSD and disability benefits lead generation).\nPrimary offer: A free 2-minute quiz to see if someone may qualify and can speak with or get matched with a specialist.\n- May qualify for up to $4,152 per month in disability benefits.\n- Zero upfront cost to start.\n- A specialist can help explain next steps and guide the paperwork.\n- Appeal-focused ads can reference getting help after a denial when the source angle supports it.\nClaim rules: always qualify benefit amounts with 'up to' or 'may qualify'; do not guarantee approval, timing, or a specific monthly benefit; use 'specialist' unless a legally approved role is provided; use respectful language around disability and financial stress.",
   "components": [
     {

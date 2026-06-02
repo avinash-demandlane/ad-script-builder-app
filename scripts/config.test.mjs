@@ -1,9 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { validateConfig, mergeDraft, DEFAULT_CONFIG } from "../public/lib/config.mjs";
 
 test("DEFAULT_CONFIG is valid", () => {
   assert.equal(validateConfig(DEFAULT_CONFIG).ok, true);
+});
+
+test("prompt-library.json stays in sync with DEFAULT_CONFIG", () => {
+  assert.deepEqual(JSON.parse(fs.readFileSync("public/data/prompt-library.json", "utf8")), DEFAULT_CONFIG);
 });
 
 test("rejects config with no assembler", () => {

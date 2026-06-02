@@ -1,7 +1,7 @@
 // NOTE: DEFAULT_CONFIG must stay in sync with public/data/prompt-library.json
 // (the two must serialize to the EXACT same object). Update both together.
 export const DEFAULT_CONFIG = {
-  updated: "2026-05-29",
+  updated: "2026-06-02",
   globalGuardrails: [
     "- Use the provided source sheet and current decision state as the source of truth.",
     "- Frame benefit amounts with qualifiers such as 'up to' and 'may qualify'.",

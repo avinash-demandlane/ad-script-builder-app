@@ -2,67 +2,29 @@
 //
 // Usage:
 //   npm run dev          # in one terminal
-//   npm run smoke        # in another (or: node scripts/smoke.mjs full_ad)
+//   npm run smoke        # in another
 //
-// Reports which mode the API returned (demo vs claude), the parsed JSON,
-// and token usage. Exits non-zero if the response is not well-formed.
+// Makes two calls against the generic relay:
+//   (a) a component call ({system, context}) → expects ok + a text string
+//   (b) an assemble call (fields present)    → expects ok + a parsed object
+//
+// Reports mode/model/usage per call. Exits non-zero on any malformed or
+// unreachable response. Passes in demo mode (no ANTHROPIC_API_KEY).
 
 const base = process.env.SMOKE_BASE_URL || "http://127.0.0.1:4173";
-const step = process.argv[2] || "full_ad";
+const endpoint = `${base}/api/generate`;
 
-const samplePayload = {
-  step,
-  state: {
-    persona: {
-      id: "stoic_provider",
-      name: "The Stoic Provider",
-      shortName: "stoic provider",
-      pressure: "Has worked his whole life and now physically cannot.",
-      barrier: "Pride. Believes asking for help means failure.",
-      desire: "Stay the provider in his family without breaking.",
-      languageCue: "I worked all my life.",
-      avoid: "Pity. Charity framing."
-    },
-    angle: {
-      id: "reframing_pride",
-      label: "Reframe Pride",
-      description: "Re-frame collecting benefits as collecting what he paid into."
-    },
-    awarenessStage: { id: "problem-aware", label: "Problem-aware", job: "Show this is for them." },
-    format: {
-      id: "direct_to_camera",
-      label: "Direct To Camera",
-      bestFor: "Personal, identity-led hooks.",
-      setup: "Tight medium shot, natural light, kitchen or workshop."
-    },
-    hookFramework: {
-      id: "identity_reframe",
-      label: "Callout + Qualified Value",
-      template: "Health keeping you from work?"
-    },
-    talent: "",
-    productionNote: "",
-    selectedReferences: []
-  }
-};
-
-function preview(value, max = 280) {
-  if (value == null) return "";
-  const text = typeof value === "string" ? value : JSON.stringify(value);
-  return text.length > max ? text.slice(0, max) + "…" : text;
-}
-
-async function main() {
+async function call(label, body) {
   const started = Date.now();
   let response;
   try {
-    response = await fetch(`${base}/api/generate`, {
+    response = await fetch(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(samplePayload)
+      body: JSON.stringify(body),
     });
   } catch (error) {
-    console.error(`✗ Could not reach ${base}/api/generate — is npm run dev running?`);
+    console.error(`✗ Could not reach ${endpoint} — is npm run dev running?`);
     console.error(`  ${error.message}`);
     process.exit(2);
   }
@@ -71,45 +33,62 @@ async function main() {
   const payload = await response.json().catch((error) => ({
     ok: false,
     error: "Response was not JSON",
-    detail: error.message
+    detail: error.message,
   }));
 
-  console.log(`POST /api/generate?step=${step}  →  ${response.status}  (${elapsedMs} ms)`);
-  console.log(`mode:    ${payload.mode ?? "(unknown)"}`);
-  if (payload.model) console.log(`model:   ${payload.model}`);
+  console.log(`\n[${label}] POST /api/generate  →  ${response.status}  (${elapsedMs} ms)`);
+  console.log(`  mode:  ${payload.mode ?? "(unknown)"}`);
+  if (payload.model) console.log(`  model: ${payload.model}`);
   if (payload.usage) {
     const { input_tokens, output_tokens } = payload.usage;
-    console.log(`tokens:  ${input_tokens} in / ${output_tokens} out`);
+    console.log(`  usage: ${input_tokens} in / ${output_tokens} out`);
+  } else {
+    console.log(`  usage: (none)`);
   }
-  if (payload.requestId) console.log(`reqId:   ${payload.requestId}`);
 
   if (!payload.ok) {
-    console.error(`✗ ok: false — ${payload.error}`);
-    if (payload.detail) console.error(`  detail: ${preview(payload.detail, 600)}`);
+    console.error(`✗ [${label}] ok was not true — ${payload.error || "unknown error"}`);
+    if (payload.detail) console.error(`  detail: ${String(payload.detail).slice(0, 600)}`);
     process.exit(1);
   }
 
-  const parsed = payload.parsed;
-  if (!parsed || typeof parsed !== "object") {
-    console.error("✗ Response had no parsed JSON object.");
-    console.error(`  raw text: ${preview(payload.text, 600)}`);
+  return payload;
+}
+
+async function main() {
+  const component = await call("component", {
+    system: "You are a test component",
+    context: { brief: "smoke test", priorOutputs: [] },
+  });
+  if (typeof component.text !== "string") {
+    console.error(`✗ [component] expected payload.text to be a string, got ${typeof component.text}`);
     process.exit(1);
   }
+  console.log(`  text:  ${component.text.slice(0, 120) || "(empty)"}`);
 
-  console.log("");
-  console.log("Parsed JSON (preview):");
-  console.log(`  overlay:    ${preview(parsed.overlay)}`);
-  console.log(`  hook:       ${preview(parsed.hook)}`);
-  console.log(`  script:     ${preview(parsed.script)}`);
-  console.log(`  cta:        ${preview(parsed.cta)}`);
-  console.log(`  lpHeadline: ${preview(parsed.lpHeadline)}`);
-  console.log("");
-
-  if (payload.mode === "claude") {
-    console.log("✓ Claude is wired and returning parseable JSON.");
-  } else {
-    console.log("✓ Demo mode is working. Add ANTHROPIC_API_KEY to .env.local to call Claude.");
+  const assemble = await call("assemble", {
+    system: "Assemble",
+    context: { brief: "smoke", priorOutputs: [{ title: "Persona", text: "P" }] },
+    fields: [
+      { key: "hook", label: "Hook" },
+      { key: "cta", label: "CTA" },
+    ],
+  });
+  const parsed = assemble.parsed;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    console.error(`✗ [assemble] expected payload.parsed to be an object, got ${parsed === null ? "null" : typeof parsed}`);
+    process.exit(1);
   }
+  for (const key of ["hook", "cta"]) {
+    if (!(key in parsed)) {
+      console.error(`✗ [assemble] parsed is missing key "${key}"`);
+      console.error(`  parsed keys: ${Object.keys(parsed).join(", ") || "(none)"}`);
+      process.exit(1);
+    }
+  }
+  console.log(`  parsed keys: ${Object.keys(parsed).join(", ")}`);
+
+  console.log("\n✓ Both calls returned ok in", component.mode === "claude" ? "Claude mode." : "demo mode.");
 }
 
 main().catch((error) => {
