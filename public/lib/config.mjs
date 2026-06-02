@@ -123,6 +123,7 @@ export function validateConfig(cfg) {
   return { ok: errors.length === 0, errors };
 }
 
+// Expects `draft` to be a FULL config snapshot, not a partial patch: the overlay is shallow (top-level keys only).
 export function mergeDraft(shipped, draft) {
   if (!draft || typeof draft !== "object") return shipped;
   return { ...shipped, ...draft };

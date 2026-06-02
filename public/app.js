@@ -105,6 +105,12 @@ async function init() {
     showBanner("Could not load shipped config; using built-in defaults.");
   }
 
+  // Guard against a malformed shipped file: fall back to built-in defaults.
+  if (!validateConfig(shipped).ok) {
+    shipped = structuredClone(DEFAULT_CONFIG);
+    showBanner("Shipped config invalid — using built-in defaults");
+  }
+
   // Read any saved draft; tolerate corruption by clearing it.
   let draft = null;
   try {
@@ -121,7 +127,15 @@ async function init() {
   }
 
   app.shipped = shipped;
-  app.config = draft ? mergeDraft(shipped, draft) : structuredClone(shipped);
+
+  // Merge the draft, but discard it if the result fails validation (corrupt or
+  // hand-edited draft). Leave the draft key in place so the user can fix it.
+  let candidate = draft ? mergeDraft(shipped, draft) : structuredClone(shipped);
+  if (draft && !validateConfig(candidate).ok) {
+    candidate = structuredClone(shipped);
+    showBanner("Saved draft was invalid and has been ignored");
+  }
+  app.config = candidate;
   app.runtime = {
     brief: app.config.starterBrief || "",
     outputs: {}, // componentId -> generated text
