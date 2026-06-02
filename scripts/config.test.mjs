@@ -32,6 +32,18 @@ test("rejects contract field missing key/label", () => {
   assert.equal(validateConfig(cfg).ok, false);
 });
 
+test("allows absent starterBrief and accepts a string starterBrief", () => {
+  const { starterBrief, ...withoutBrief } = DEFAULT_CONFIG;
+  assert.equal(validateConfig(withoutBrief).ok, true);
+  assert.equal(validateConfig({ ...DEFAULT_CONFIG, starterBrief: "hello" }).ok, true);
+});
+
+test("rejects a non-string starterBrief", () => {
+  const r = validateConfig({ ...DEFAULT_CONFIG, starterBrief: 123 });
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join(" "), /starterBrief must be a string/i);
+});
+
 test("mergeDraft overlays a saved draft onto shipped defaults", () => {
   const merged = mergeDraft(DEFAULT_CONFIG, { globalGuardrails: "CHANGED" });
   assert.equal(merged.globalGuardrails, "CHANGED");
