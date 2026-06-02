@@ -79,7 +79,7 @@ export default async function handler(req, res) {
         model,
         max_tokens: body.maxTokens || 2400,
         temperature: body.temperature ?? 0.55,
-        system: body.system,
+        system: typeof body.system === "string" ? body.system : "",
         messages: [
           {
             role: "user",

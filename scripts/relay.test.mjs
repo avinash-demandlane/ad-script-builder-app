@@ -10,6 +10,13 @@ test("buildUserMessage embeds brief + prior outputs", () => {
   assert.match(msg, /P/);
 });
 
+test("buildUserMessage tolerates malformed context without throwing", () => {
+  assert.doesNotThrow(() => buildUserMessage({ priorOutputs: null, guardrails: null, brief: undefined }));
+  const msg = buildUserMessage({ priorOutputs: [{ text: "T" }] });   // missing title
+  assert.doesNotMatch(msg, /### undefined/);
+  assert.match(msg, /<task>/);
+});
+
 test("buildAssembleInstruction lists exact field keys", () => {
   const ins = buildAssembleInstruction([{ key: "hook", label: "Hook", description: "d" }, { key: "cta", label: "CTA" }]);
   assert.match(ins, /"hook"/);

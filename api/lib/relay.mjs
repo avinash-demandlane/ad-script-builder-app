@@ -1,10 +1,14 @@
-export function buildUserMessage({ guardrails = "", brief = "", priorOutputs = [] }) {
+export function buildUserMessage(context = {}) {
+  const ctx = context && typeof context === "object" ? context : {};
+  const guardrails = typeof ctx.guardrails === "string" ? ctx.guardrails : "";
+  const brief = typeof ctx.brief === "string" ? ctx.brief : "";
+  const priorOutputs = Array.isArray(ctx.priorOutputs) ? ctx.priorOutputs : [];
   const parts = ["<task>", "Produce this component's output for an ad-script workflow.", "</task>"];
   if (guardrails) parts.push("<guardrails>", guardrails, "</guardrails>");
   if (brief) parts.push("<brief>", brief, "</brief>");
   if (priorOutputs.length) {
     parts.push("<prior_outputs>");
-    for (const o of priorOutputs) parts.push(`### ${o.title}`, o.text || "", "");
+    for (const o of priorOutputs) parts.push(`### ${(o && o.title) || ""}`, (o && o.text) || "", "");
     parts.push("</prior_outputs>");
   }
   parts.push("<instructions>", "Use prior outputs as decisions already made. Prefer concrete spoken copy over abstract marketing language.", "</instructions>");
