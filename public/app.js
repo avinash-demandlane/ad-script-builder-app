@@ -463,6 +463,410 @@ function cssEscape(value) {
   return String(value).replace(/["\\\]]/g, "\\$&");
 }
 
+// --- Edit-config view rendering ---
+
+// Refresh the dirty banner + persist the current config. Called after every edit.
+function persistEdit() {
+  saveDraft();
+  refreshDirty();
+}
+
+// Update the dirty banner without rebuilding any view.
+function refreshDirty() {
+  if (!els.banner) return;
+  const DIRTY_MSG = "Unsaved config changes (draft differs from shipped)";
+  if (isDirty()) {
+    els.banner.textContent = DIRTY_MSG;
+    els.banner.hidden = false;
+  } else if (els.banner.textContent === DIRTY_MSG) {
+    els.banner.hidden = true;
+    els.banner.textContent = "";
+  }
+}
+
+// Build a unique component id from a base, avoiding existing ids.
+function uniqueComponentId() {
+  const used = new Set(app.config.components.map((c) => c.id));
+  let n = 1;
+  while (used.has(`component-${n}`)) n += 1;
+  return `component-${n}`;
+}
+
+// Build a unique field key, avoiding existing keys.
+function uniqueFieldKey() {
+  const used = new Set(app.config.outputContract.map((f) => f.key));
+  let n = 1;
+  while (used.has(`field_${n}`)) n += 1;
+  return `field_${n}`;
+}
+
+function renderEditView() {
+  const root = els.editView;
+  if (!root) return;
+  root.replaceChildren();
+
+  root.append(
+    renderConfigBar(),
+    renderComponentsEditor(),
+    renderSchemaEditor(),
+    renderDefaultsEditor()
+  );
+}
+
+function renderConfigBar() {
+  const exportBtn = el("button", {
+    type: "button",
+    id: "export-config",
+    class: "asb-btn asb-btn-primary",
+    text: "Export config",
+  });
+  exportBtn.addEventListener("click", handleExportConfig);
+
+  const importInput = el("input", {
+    type: "file",
+    id: "import-config",
+    accept: "application/json,.json",
+    class: "asb-sr-only",
+  });
+  importInput.addEventListener("change", handleImportConfig);
+  const importLabel = el("label", {
+    class: "asb-btn",
+    for: "import-config",
+    text: "Import config",
+  });
+
+  const revertBtn = el("button", {
+    type: "button",
+    id: "revert-shipped",
+    class: "asb-btn",
+    text: "Revert to shipped",
+  });
+  revertBtn.addEventListener("click", () => {
+    revertToShipped();
+    toast("Reverted to shipped config");
+  });
+
+  return el("section", { class: "asb-config-bar" }, [
+    el("div", { class: "asb-config-bar-actions" }, [exportBtn, importLabel, importInput, revertBtn]),
+  ]);
+}
+
+function renderComponentsEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const comps = app.config.components;
+  comps.forEach((component, index) => {
+    list.append(renderComponentEditorRow(component, index));
+  });
+
+  const addBtn = el("button", {
+    type: "button",
+    class: "asb-btn",
+    text: "Add component",
+  });
+  addBtn.addEventListener("click", () => {
+    const assemblerIndex = app.config.components.findIndex((c) => c.isAssembler);
+    const newComponent = { id: uniqueComponentId(), title: "New Component", systemPrompt: "" };
+    const insertAt = assemblerIndex === -1 ? app.config.components.length : assemblerIndex;
+    app.config.components.splice(insertAt, 0, newComponent);
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Components" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
+}
+
+function renderComponentEditorRow(component, index) {
+  const comps = app.config.components;
+  const titleId = `edit-comp-title-${component.id}`;
+  const promptId = `edit-comp-prompt-${component.id}`;
+
+  const titleInput = el("input", {
+    type: "text",
+    id: titleId,
+    class: "asb-edit-input",
+    value: component.title,
+    "aria-label": "Component title",
+  });
+  titleInput.addEventListener("input", () => {
+    component.title = titleInput.value;
+    persistEdit();
+  });
+
+  const promptArea = el("textarea", {
+    id: promptId,
+    class: "asb-edit-textarea",
+    rows: 4,
+    value: component.systemPrompt,
+    "aria-label": "Component system prompt",
+  });
+  promptArea.addEventListener("input", () => {
+    component.systemPrompt = promptArea.value;
+    persistEdit();
+  });
+
+  const upBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↑",
+    "aria-label": "Move component up",
+    disabled: index === 0,
+  });
+  upBtn.addEventListener("click", () => {
+    if (index === 0) return;
+    [comps[index - 1], comps[index]] = [comps[index], comps[index - 1]];
+    persistEdit();
+    renderEditView();
+  });
+
+  const downBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↓",
+    "aria-label": "Move component down",
+    disabled: index === comps.length - 1,
+  });
+  downBtn.addEventListener("click", () => {
+    if (index === comps.length - 1) return;
+    [comps[index + 1], comps[index]] = [comps[index], comps[index + 1]];
+    persistEdit();
+    renderEditView();
+  });
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete",
+  });
+  if (component.isAssembler) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Can't delete the assembler — mark another component as the assembler first";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      const i = app.config.components.indexOf(component);
+      if (i === -1) return;
+      app.config.components.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const badge = component.isAssembler
+    ? el("span", { class: "asb-edit-badge", text: "Assembler" })
+    : null;
+
+  return el("article", { class: "asb-edit-row", dataset: { id: component.id } }, [
+    el("div", { class: "asb-edit-row-head" }, [
+      el("label", { class: "asb-sr-only", for: titleId, text: "Component title" }),
+      titleInput,
+      badge,
+      el("div", { class: "asb-edit-row-actions" }, [upBtn, downBtn, deleteBtn]),
+    ]),
+    el("label", { class: "asb-sr-only", for: promptId, text: "Component system prompt" }),
+    promptArea,
+  ]);
+}
+
+function renderSchemaEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const fields = app.config.outputContract;
+  fields.forEach((field) => {
+    list.append(renderFieldEditorRow(field));
+  });
+
+  const addBtn = el("button", {
+    type: "button",
+    class: "asb-btn",
+    text: "Add field",
+  });
+  addBtn.addEventListener("click", () => {
+    app.config.outputContract.push({ key: uniqueFieldKey(), label: "New Field", description: "" });
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Output schema" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
+}
+
+function renderFieldEditorRow(field) {
+  const fields = app.config.outputContract;
+  const keyId = `edit-field-key-${field.key}`;
+  const labelId = `edit-field-label-${field.key}`;
+  const descId = `edit-field-desc-${field.key}`;
+
+  const keyInput = el("input", {
+    type: "text",
+    id: keyId,
+    class: "asb-edit-input",
+    value: field.key,
+    "aria-label": "Field key",
+  });
+  keyInput.addEventListener("input", () => {
+    field.key = keyInput.value;
+    persistEdit();
+  });
+
+  const labelInput = el("input", {
+    type: "text",
+    id: labelId,
+    class: "asb-edit-input",
+    value: field.label,
+    "aria-label": "Field label",
+  });
+  labelInput.addEventListener("input", () => {
+    field.label = labelInput.value;
+    persistEdit();
+  });
+
+  const descInput = el("input", {
+    type: "text",
+    id: descId,
+    class: "asb-edit-input",
+    value: field.description || "",
+    "aria-label": "Field description",
+  });
+  descInput.addEventListener("input", () => {
+    field.description = descInput.value;
+    persistEdit();
+  });
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete",
+  });
+  if (fields.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one output field";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (app.config.outputContract.length <= 1) return;
+      const i = app.config.outputContract.indexOf(field);
+      if (i === -1) return;
+      app.config.outputContract.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  return el("article", { class: "asb-edit-row asb-edit-field-row", dataset: { key: field.key } }, [
+    el("div", { class: "asb-edit-field-inputs" }, [
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: keyId, text: "Field key" }),
+        el("span", { class: "asb-edit-mini-label", text: "key" }),
+        keyInput,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: labelId, text: "Field label" }),
+        el("span", { class: "asb-edit-mini-label", text: "label" }),
+        labelInput,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: descId, text: "Field description" }),
+        el("span", { class: "asb-edit-mini-label", text: "description" }),
+        descInput,
+      ]),
+    ]),
+    el("div", { class: "asb-edit-row-actions" }, [deleteBtn]),
+  ]);
+}
+
+function renderDefaultsEditor() {
+  const guardrails = el("textarea", {
+    id: "edit-guardrails",
+    class: "asb-edit-textarea",
+    rows: 6,
+    value: app.config.globalGuardrails || "",
+    "aria-label": "Global guardrails",
+  });
+  guardrails.addEventListener("input", () => {
+    app.config.globalGuardrails = guardrails.value;
+    persistEdit();
+  });
+
+  const starterBrief = el("textarea", {
+    id: "edit-starter-brief",
+    class: "asb-edit-textarea",
+    rows: 6,
+    value: app.config.starterBrief || "",
+    "aria-label": "Starter brief",
+  });
+  starterBrief.addEventListener("input", () => {
+    app.config.starterBrief = starterBrief.value;
+    persistEdit();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Guardrails & brief defaults" }),
+    el("label", { class: "asb-block-label", for: "edit-guardrails", text: "Global guardrails" }),
+    guardrails,
+    el("label", { class: "asb-block-label", for: "edit-starter-brief", text: "Starter brief" }),
+    starterBrief,
+  ]);
+}
+
+// --- Config bar actions ---
+
+function handleExportConfig() {
+  const result = validateConfig(app.config);
+  if (!result.ok) {
+    showBanner(`Cannot export — invalid config: ${result.errors.join("; ")}`);
+    toast("Export blocked: config is invalid");
+    return;
+  }
+  const json = JSON.stringify(app.config, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = el("a", { href: url, download: "prompt-library.json" });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  toast("Exported prompt-library.json");
+}
+
+function handleImportConfig(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    // Reset the input so re-importing the same file fires `change` again.
+    input.value = "";
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result));
+    } catch {
+      showBanner("Import failed — file is not valid JSON");
+      toast("Import failed: invalid JSON");
+      return;
+    }
+    const result = validateConfig(parsed);
+    if (!result.ok) {
+      showBanner(`Import failed — invalid config: ${result.errors.join("; ")}`);
+      toast("Import failed: config is invalid");
+      return;
+    }
+    app.config = parsed;
+    saveDraft();
+    render();
+    toast("Config imported");
+  };
+  reader.onerror = () => {
+    input.value = "";
+    showBanner("Import failed — could not read file");
+    toast("Import failed: could not read file");
+  };
+  reader.readAsText(file);
+}
+
 // --- Render: shell + mode toggle ---
 function render() {
   const isBuild = app.mode === "build";
@@ -477,8 +881,11 @@ function render() {
   }
   if (els.editView) {
     els.editView.hidden = isBuild;
-    // Placeholder content; the real Edit editors arrive in Task 7.
-    els.editView.textContent = "Edit view — implemented in Task 7";
+    if (isBuild) {
+      els.editView.replaceChildren();
+    } else {
+      renderEditView();
+    }
   }
 
   if (els.modeToggle) {
@@ -486,16 +893,7 @@ function render() {
   }
 
   // Surface unsaved-config state via the banner when dirty.
-  if (els.banner) {
-    if (isDirty()) {
-      els.banner.textContent = "Unsaved config changes (draft differs from shipped)";
-      els.banner.hidden = false;
-    } else if (els.banner.textContent === "Unsaved config changes (draft differs from shipped)") {
-      // Only auto-clear the dirty message; leave startup notices intact.
-      els.banner.hidden = true;
-      els.banner.textContent = "";
-    }
-  }
+  refreshDirty();
 }
 
 function bindEvents() {
