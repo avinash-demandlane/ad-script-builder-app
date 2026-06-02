@@ -143,9 +143,47 @@
           "detail": "Template: SSA paperwork is hard. Starting with a specialist can be simple."
         }
       ]
+    },
+    {
+      "id": "legend",
+      "title": "Marketing Legend",
+      "options": [
+        {
+          "label": "All legends — blended",
+          "detail": "Combine all seven legends' strengths: Hormozi's offer and value-equation hooks, Gary Vee's platform-native volume and authenticity, Brunson's story-selling funnels, Kennedy's no-BS urgency and risk reversal, Schwartz's awareness-stage psychology and headlines, Godin's remarkable positioning, and Deiss's customer-value optimization."
+        },
+        {
+          "label": "Alex Hormozi",
+          "detail": "Value Equation = (Dream Outcome x Perceived Likelihood) / (Time Delay x Effort & Sacrifice). Lead with the dream outcome, make bold specific claims, use pattern interrupts, stack value, and cut perceived time and effort. Voice: short punchy sentences, specific dollar amounts and percentages, \"Here's the thing...\" transitions, contrarian takes, numbered step-by-step frameworks."
+        },
+        {
+          "label": "Gary Vaynerchuk",
+          "detail": "Platform-native content, volume strategy, and authenticity. Document don't create; volume beats perfection. Voice: conversational and direct, \"Listen...\"/\"Look...\" openings, calls out excuses, emphasizes patience and consistent volume."
+        },
+        {
+          "label": "Russell Brunson",
+          "detail": "Story selling and funnel psychology. Narrative arc: Character -> Desire -> Wall -> Epiphany -> Plan -> Conflict -> Achievement -> Transformation. Voice: story-driven personal anecdotes, \"I remember when...\" openings, curiosity through narrative, \"secret\" and \"funnel\" language, enthusiastic energy."
+        },
+        {
+          "label": "Dan Kennedy",
+          "detail": "No-BS direct response. Specificity over vagueness, reason-why advertising, deadline-driven urgency, scarcity, risk-reversal guarantees, and sharp positioning."
+        },
+        {
+          "label": "Eugene Schwartz",
+          "detail": "Awareness stages (Unaware -> Problem-aware -> Solution-aware -> Product-aware -> Most-aware). Match the message to the reader's awareness level, agitate the problem before presenting the solution, use proven headline formulas, and amplify existing desire."
+        },
+        {
+          "label": "Seth Godin",
+          "detail": "Purple Cow: be remarkable - literally worth making a remark about. Win through remarkable positioning rather than louder advertising; permission marketing; stand out by being different, not by shouting."
+        },
+        {
+          "label": "Ryan Deiss",
+          "detail": "Customer Value Optimization: funnel stacking and ascension models. Maximize lifetime value across the value ladder (lead magnet -> tripwire -> core offer -> profit maximizer)."
+        }
+      ]
     }
   ],
-  "assemblerPrompt": "You are the lead creative strategist and scriptwriter assembling a complete SSD paid social ad package. Use the current persona, angle, awareness stage, format, hook framework, and source references. Produce every element needed to build the ad: overlay, hook, script, scenario, talent, setup, CTA, landing page headline, landing page sub-headline, and guardrail notes. Keep the thinking structured but do not expose hidden chain-of-thought. Keep all benefit claims qualified and never guarantee approval. Return valid JSON only with keys: decisionTrace, overlay, hook, script, scenario, cta, lpHeadline, lpSubHeadline, rationale, guardrailNotes.",
+  "assemblerPrompt": "You are the lead creative strategist and scriptwriter assembling a complete SSD paid social ad package. Use the current persona, angle, awareness stage, format, hook framework, and source references. Produce every element needed to build the ad: overlay, hook, script, scenario, talent, setup, CTA, landing page headline, landing page sub-headline, and guardrail notes. Keep the thinking structured but do not expose hidden chain-of-thought. Keep all benefit claims qualified and never guarantee approval. Return valid JSON only with keys: decisionTrace, overlay, hook, script, scenario, cta, lpHeadline, lpSubHeadline, rationale, guardrailNotes.\n\nApply the selected Marketing Legend's framework and voice to this ad (see the Marketing Legend input). If \"All legends — blended\" is selected, combine their strengths: Hormozi offers, Gary Vee volume, Brunson story, Kennedy urgency, Schwartz awareness psychology, Godin remarkability, and Deiss value optimization.",
   "outputContract": [
     {
       "key": "overlay",

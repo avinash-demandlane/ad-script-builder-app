@@ -143,13 +143,14 @@ function renderBuildView() {
     class: "asb-brief-input",
     rows: 4,
     value: app.runtime.notes || "",
-    "aria-label": "Additional notes",
+    "aria-label": "Describe the ad you're building",
+    placeholder: "Short write-up: what's the ad, the offer, the angle, any must-include details…",
   });
   notes.addEventListener("input", () => {
     app.runtime.notes = notes.value;
   });
   const notesBlock = el("section", { class: "asb-brief" }, [
-    el("label", { class: "asb-block-label", for: "notes", text: "Additional notes" }),
+    el("label", { class: "asb-block-label", for: "notes", text: "Describe the ad you're building" }),
     notes,
   ]);
 
