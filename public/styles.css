@@ -489,6 +489,14 @@ pre {
   background: var(--white);
 }
 
+.asb-raw-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-x: auto;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
 .asb-raw-notice {
   margin: 0 0 8px;
   font-weight: 700;

@@ -116,5 +116,6 @@ returns `parsed: { <field keys> }`.
 3. Optional: add `CLAUDE_MODEL`.
 4. Deploy.
 
-Data files (`public/data/*.json`) are resolved via `import.meta.url` so they're
-bundled into the serverless function automatically.
+The serverless function (`api/generate.js`) reads no data files — it's a domain-agnostic
+relay. The browser fetches `public/data/prompt-library.json` directly as the shipped config,
+then sends the active prompts/fields to `/api/generate` on each call.

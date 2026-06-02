@@ -77,6 +77,9 @@ Top toggle: **Build ⇄ Edit config**.
 - A **Brief / inputs** box at the top seeds the chain (replaces the old persona/angle pickers).
 - A vertical **component pipeline**. Each component card: title, **Generate** button, and an
   **editable output box**. Each call sends `globalGuardrails + brief + all prior outputs`.
+  (Implementation note: guardrails are passed via the request `context` and rendered into the
+  user message by the relay — not concatenated into the system prompt — which keeps the API
+  domain-agnostic. Behavior is equivalent: guardrails reach the model on every call.)
 - A **Final Ad** panel: **Assemble** renders the `outputContract` fields, each in its own panel
   with **Copy** and **Reroll** (regenerate just that field). Plus **Copy all** / **Export brief (.md)**.
 
