@@ -15,6 +15,7 @@ const app = {
 // --- DOM refs ---
 const els = {
   banner: document.querySelector("#banner"),
+  dirtyIndicator: document.querySelector("#dirty-indicator"),
   buildView: document.querySelector("#build-view"),
   editView: document.querySelector("#edit-view"),
   modeToggle: document.querySelector("#mode-toggle"),
@@ -471,16 +472,18 @@ function persistEdit() {
   refreshDirty();
 }
 
-// Update the dirty banner without rebuilding any view.
+// Update the dedicated dirty indicator without rebuilding any view. This drives
+// ONLY #dirty-indicator and never touches #banner, so transient notices/errors
+// shown via showBanner are never clobbered by dirty-state changes.
 function refreshDirty() {
-  if (!els.banner) return;
-  const DIRTY_MSG = "Unsaved config changes (draft differs from shipped)";
+  if (!els.dirtyIndicator) return;
   if (isDirty()) {
-    els.banner.textContent = DIRTY_MSG;
-    els.banner.hidden = false;
-  } else if (els.banner.textContent === DIRTY_MSG) {
-    els.banner.hidden = true;
-    els.banner.textContent = "";
+    els.dirtyIndicator.textContent =
+      "Unsaved config changes (draft differs from shipped) — use Export config to save them.";
+    els.dirtyIndicator.hidden = false;
+  } else {
+    els.dirtyIndicator.hidden = true;
+    els.dirtyIndicator.textContent = "";
   }
 }
 
@@ -688,11 +691,50 @@ function renderSchemaEditor() {
     renderEditView();
   });
 
-  return el("section", { class: "asb-edit-section" }, [
+  const section = el("section", { class: "asb-edit-section" }, [
     el("h2", { class: "asb-block-label", text: "Output schema" }),
     list,
     el("div", { class: "asb-edit-section-actions" }, [addBtn]),
   ]);
+
+  // Seed inline key-warning state on initial render of the schema editor.
+  refreshFieldKeyWarnings(section);
+  return section;
+}
+
+// Recompute the empty/duplicate-key warning state for every field-key input in
+// the schema editor, without rebuilding any inputs (so focus/caret is preserved).
+// `scope` defaults to the live edit view. Inline feedback only — never blocks
+// typing or saveDraft; Export's validateConfig still hard-blocks on these.
+function refreshFieldKeyWarnings(scope) {
+  const root = scope || els.editView;
+  if (!root) return;
+
+  // Count occurrences of each non-empty, trimmed key to detect collisions.
+  const counts = new Map();
+  for (const field of app.config.outputContract) {
+    const k = (field.key || "").trim();
+    if (k === "") continue;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+
+  for (const row of root.querySelectorAll(".asb-edit-field-row")) {
+    const input = row.querySelector(".asb-edit-field-key-input");
+    const warning = row.querySelector(".asb-edit-field-warning");
+    if (!input || !warning) continue;
+    const raw = input.value;
+    const trimmed = raw.trim();
+    const invalid = trimmed === "" || (counts.get(trimmed) || 0) > 1;
+    if (invalid) {
+      input.setAttribute("aria-invalid", "true");
+      warning.textContent = "Duplicate or empty key — fix before exporting";
+      warning.hidden = false;
+    } else {
+      input.removeAttribute("aria-invalid");
+      warning.textContent = "";
+      warning.hidden = true;
+    }
+  }
 }
 
 function renderFieldEditorRow(field) {
@@ -704,13 +746,22 @@ function renderFieldEditorRow(field) {
   const keyInput = el("input", {
     type: "text",
     id: keyId,
-    class: "asb-edit-input",
+    class: "asb-edit-input asb-edit-field-key-input",
     value: field.key,
     "aria-label": "Field key",
+  });
+  const keyWarning = el("div", {
+    class: "asb-edit-field-warning",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
   });
   keyInput.addEventListener("input", () => {
     field.key = keyInput.value;
     persistEdit();
+    // Recompute warnings across all rows (this key change may resolve or create
+    // a collision elsewhere) without rebuilding inputs, so focus isn't lost.
+    refreshFieldKeyWarnings();
   });
 
   const labelInput = el("input", {
@@ -762,6 +813,7 @@ function renderFieldEditorRow(field) {
         el("label", { class: "asb-sr-only", for: keyId, text: "Field key" }),
         el("span", { class: "asb-edit-mini-label", text: "key" }),
         keyInput,
+        keyWarning,
       ]),
       el("div", { class: "asb-edit-field-cell" }, [
         el("label", { class: "asb-sr-only", for: labelId, text: "Field label" }),
@@ -892,7 +944,7 @@ function render() {
     els.modeToggle.textContent = isBuild ? "Switch to Edit" : "Switch to Build";
   }
 
-  // Surface unsaved-config state via the banner when dirty.
+  // Surface unsaved-config state via the dedicated dirty indicator when dirty.
   refreshDirty();
 }
 

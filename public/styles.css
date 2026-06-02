@@ -911,6 +911,17 @@ pre {
   font-size: 0.9rem;
 }
 
+.asb-dirty-indicator {
+  border: 1px solid var(--line-strong);
+  background: var(--paper-strong);
+  color: var(--ink);
+  padding: 8px 14px;
+  border-radius: var(--radius);
+  margin-bottom: 18px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
 /* --- Edit-config mode (Task 7) --- */
 #edit-view {
   display: grid;
@@ -1020,6 +1031,17 @@ pre {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+}
+
+.asb-edit-input[aria-invalid="true"] {
+  border-color: #b42318;
+  outline-color: #b42318;
+}
+
+.asb-edit-field-warning {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #b42318;
 }
 
 @media (max-width: 680px) {
