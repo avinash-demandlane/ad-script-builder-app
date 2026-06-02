@@ -3,214 +3,28 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Persona Foundry</title>
+    <title>Ad Script Builder</title>
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <main class="app-shell">
-      <header class="topbar">
-        <div class="brand-block">
-          <span class="brand-mark">PF</span>
+    <main class="asb-shell">
+      <header class="asb-header">
+        <div class="asb-brand">
+          <span class="asb-mark">ASB</span>
           <div>
-            <h1>Persona Foundry</h1>
-            <p>SSD creative sprint builder</p>
+            <h1>Ad Script Builder</h1>
+            <p>Config-driven creative pipeline</p>
           </div>
         </div>
-
-        <div class="top-actions">
-          <div class="segmented" aria-label="Build mode">
-            <button class="mode-button is-active" type="button" data-mode="flow">Flow</button>
-            <button class="mode-button" type="button" data-mode="elements">Elements</button>
-          </div>
-          <button class="primary-action" id="generateFull" type="button">Generate Full Ad</button>
-        </div>
+        <button id="mode-toggle" class="asb-toggle" type="button"></button>
       </header>
 
-      <section class="status-strip">
-        <div>
-          <span class="status-label">Source</span>
-          <strong>SSD Creative Sprint Workbook</strong>
-        </div>
-        <div>
-          <span class="status-label">Shape</span>
-          <strong>One flow, element rerolls</strong>
-        </div>
-        <div>
-          <span class="status-label">API</span>
-          <strong id="apiStatus">Demo-ready</strong>
-        </div>
-      </section>
+      <div id="banner" class="asb-banner" hidden></div>
 
-      <div class="workspace">
-        <aside class="decision-rail" aria-label="Decision spine">
-          <div class="rail-heading">
-            <span>Decision Spine</span>
-            <b id="completionScore">0/8</b>
-          </div>
-          <div id="decisionRail" class="rail-list"></div>
-        </aside>
-
-        <section class="builder-surface">
-          <section class="work-section persona-section" aria-labelledby="personaTitle">
-            <div class="section-heading">
-              <div>
-                <span class="eyebrow">Persona</span>
-                <h2 id="personaTitle">Build The Lens</h2>
-              </div>
-              <button class="ghost-action" id="generatePersona" type="button">Map Persona</button>
-            </div>
-            <div id="personaGrid" class="persona-grid"></div>
-            <div id="personaLens" class="persona-lens"></div>
-          </section>
-
-          <section class="work-section strategy-section" aria-labelledby="strategyTitle">
-            <div class="section-heading">
-              <div>
-                <span class="eyebrow">Strategy</span>
-                <h2 id="strategyTitle">Angle, Stage, Format</h2>
-              </div>
-              <button class="ghost-action" id="generateAngle" type="button">Sharpen Angle</button>
-            </div>
-
-            <div class="strategy-grid">
-              <div class="selector-block">
-                <div class="block-label">Angle Options</div>
-                <div id="angleOptions" class="option-stack"></div>
-              </div>
-
-              <div class="selector-block">
-                <div class="block-label">Awareness Stage</div>
-                <div id="stageOptions" class="stage-grid"></div>
-              </div>
-
-              <div class="selector-block">
-                <div class="block-label">Format</div>
-                <div id="formatOptions" class="format-grid"></div>
-              </div>
-
-              <div class="selector-block">
-                <div class="block-label">Hook Framework</div>
-                <div id="hookOptions" class="option-stack compact"></div>
-              </div>
-            </div>
-          </section>
-
-          <section class="work-section production-section" aria-labelledby="productionTitle">
-            <div class="section-heading">
-              <div>
-                <span class="eyebrow">Production</span>
-                <h2 id="productionTitle">Talent, Setup, References</h2>
-              </div>
-              <button class="ghost-action" id="generateScenario" type="button">Build Scenario</button>
-            </div>
-
-            <div class="production-grid">
-              <label class="field">
-                <span>Talent</span>
-                <input id="talentInput" type="text" placeholder="Example: Black male, rugged provider">
-              </label>
-              <label class="field">
-                <span>Production Note</span>
-                <textarea id="productionNote" rows="4" placeholder="Add shoot constraints, tone, setting, or reference file notes."></textarea>
-              </label>
-            </div>
-
-            <div class="reference-shelf">
-              <div class="block-label">Sheet References</div>
-              <div id="referenceList" class="reference-list"></div>
-            </div>
-          </section>
-
-          <section class="work-section prompt-section" id="promptStudio" aria-labelledby="promptTitle">
-            <div class="section-heading">
-              <div>
-                <span class="eyebrow">System Prompts</span>
-                <h2 id="promptTitle">Prompt Studio</h2>
-              </div>
-              <div class="prompt-actions">
-                <button class="ghost-action" id="resetPrompt" type="button">Reset</button>
-                <button class="primary-action small" id="generatePromptStep" type="button">Generate Step</button>
-              </div>
-            </div>
-
-            <div class="prompt-grid">
-              <label class="field">
-                <span>Step</span>
-                <select id="promptSelect"></select>
-              </label>
-              <label class="field prompt-editor">
-                <span>System Prompt Draft</span>
-                <textarea id="promptText" rows="12"></textarea>
-              </label>
-              <div class="prompt-result">
-                <div class="block-label">Latest Step Result</div>
-                <pre id="promptResult">{}</pre>
-              </div>
-            </div>
-          </section>
-        </section>
-
-        <aside class="output-board" aria-label="Ad package">
-          <div class="output-heading">
-            <div>
-              <span class="eyebrow">Ad Package</span>
-              <h2>Script Build</h2>
-            </div>
-            <div class="output-actions">
-              <button class="icon-action" id="copyOutput" type="button" title="Copy output">Copy</button>
-              <button class="icon-action" id="exportOutput" type="button" title="Export JSON">JSON</button>
-            </div>
-          </div>
-
-          <div id="generationState" class="generation-state">Local draft</div>
-
-          <div class="output-stack">
-            <article class="output-item accent-red">
-              <div class="output-label">
-                <span>Overlay</span>
-                <button type="button" data-generate-step="hook">Reroll</button>
-              </div>
-              <p id="overlayOutput"></p>
-            </article>
-
-            <article class="output-item accent-teal">
-              <div class="output-label">
-                <span>Hook</span>
-                <button type="button" data-generate-step="hook">Reroll</button>
-              </div>
-              <p id="hookOutput"></p>
-            </article>
-
-            <article class="output-item accent-ink script-output">
-              <div class="output-label">
-                <span>Script</span>
-                <button type="button" data-generate-step="script">Reroll</button>
-              </div>
-              <p id="scriptOutput"></p>
-            </article>
-
-            <article class="output-item accent-gold">
-              <div class="output-label">
-                <span>Scenario</span>
-                <button type="button" data-generate-step="scenario">Reroll</button>
-              </div>
-              <p id="scenarioOutput"></p>
-            </article>
-
-            <article class="output-item accent-green">
-              <div class="output-label">
-                <span>CTA + LP</span>
-                <button type="button" data-generate-step="cta">Reroll</button>
-              </div>
-              <p id="ctaOutput"></p>
-              <p id="landingOutput" class="landing-copy"></p>
-            </article>
-          </div>
-        </aside>
-      </div>
+      <section id="build-view"></section>
+      <section id="edit-view" hidden></section>
     </main>
 
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
