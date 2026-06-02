@@ -465,21 +465,498 @@ function refreshDirty() {
   }
 }
 
-// NOTE: Task 3 rebuilds the Edit-config view for the new dropdown schema. The old
-// editor referenced app.config.components (removed), so it is stubbed to a
-// placeholder for now to avoid throwing on load.
+// Persist the current config draft and refresh the dirty indicator, without
+// rebuilding any view (so focus/caret is preserved during text edits).
+function persistEdit() {
+  saveDraft();
+  refreshDirty();
+}
+
+// Build a unique section id from a base slug, avoiding collisions with existing
+// section ids (validateConfig rejects duplicate ids).
+function uniqueSectionId() {
+  const used = new Set(app.config.inputSections.map((s) => s.id));
+  let n = 1;
+  while (used.has(`section-${n}`)) n += 1;
+  return `section-${n}`;
+}
+
+// Build a unique field key, avoiding collisions with existing output keys.
+function uniqueFieldKey() {
+  const used = new Set(app.config.outputContract.map((f) => f.key));
+  let n = 1;
+  while (used.has(`field_${n}`)) n += 1;
+  return `field_${n}`;
+}
+
 function renderEditView() {
   const root = els.editView;
   if (!root) return;
   root.replaceChildren();
   root.append(
-    el("section", { class: "asb-edit-section" }, [
-      el("h2", { class: "asb-block-label", text: "Edit config" }),
-      el("p", { class: "asb-select-helper" }, [
-        "Config editing is being rebuilt for the new dropdown schema (coming next).",
-      ]),
-    ])
+    renderConfigBar(),
+    renderSectionsEditor(),
+    renderAssemblerEditor(),
+    renderOutputContractEditor(),
+    renderGuardrailsEditor()
   );
+}
+
+// --- Config bar: export / import / revert ---
+function renderConfigBar() {
+  const exportBtn = el("button", {
+    type: "button",
+    id: "export-config",
+    class: "asb-btn asb-btn-primary",
+    text: "Export config",
+  });
+  exportBtn.addEventListener("click", handleExportConfig);
+
+  const importInput = el("input", {
+    type: "file",
+    id: "import-config",
+    accept: "application/json,.json",
+    class: "asb-sr-only",
+  });
+  importInput.addEventListener("change", handleImportConfig);
+  const importLabel = el("label", { class: "asb-btn", for: "import-config", text: "Import config" });
+
+  const revertBtn = el("button", {
+    type: "button",
+    id: "revert-shipped",
+    class: "asb-btn",
+    text: "Revert to shipped",
+  });
+  revertBtn.addEventListener("click", () => {
+    revertToShipped();
+    toast("Reverted to shipped config");
+  });
+
+  return el("section", { class: "asb-config-bar" }, [
+    el("div", { class: "asb-config-bar-actions" }, [exportBtn, importLabel, importInput, revertBtn]),
+  ]);
+}
+
+// --- Sections + options editor ---
+function renderSectionsEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const sections = app.config.inputSections;
+  sections.forEach((section, index) => {
+    list.append(renderSectionEditorRow(section, index));
+  });
+
+  const addBtn = el("button", { type: "button", class: "asb-btn", text: "Add section" });
+  addBtn.addEventListener("click", () => {
+    app.config.inputSections.push({
+      id: uniqueSectionId(),
+      title: "New Section",
+      options: [{ label: "Option 1", detail: "" }],
+    });
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Input sections" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
+}
+
+function renderSectionEditorRow(section, index) {
+  const sections = app.config.inputSections;
+  const titleId = `edit-section-title-${section.id}`;
+
+  const titleInput = el("input", {
+    type: "text",
+    id: titleId,
+    class: "asb-edit-input",
+    value: section.title,
+    "aria-label": "Section title",
+  });
+  titleInput.addEventListener("input", () => {
+    section.title = titleInput.value;
+    persistEdit();
+  });
+
+  // Reorder ↑/↓ — swap with neighbor in the inputSections array.
+  const upBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↑",
+    "aria-label": "Move section up",
+  });
+  if (index === 0) {
+    upBtn.disabled = true;
+  } else {
+    upBtn.addEventListener("click", () => {
+      const i = sections.indexOf(section);
+      if (i <= 0) return;
+      [sections[i - 1], sections[i]] = [sections[i], sections[i - 1]];
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const downBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↓",
+    "aria-label": "Move section down",
+  });
+  if (index === sections.length - 1) {
+    downBtn.disabled = true;
+  } else {
+    downBtn.addEventListener("click", () => {
+      const i = sections.indexOf(section);
+      if (i === -1 || i >= sections.length - 1) return;
+      [sections[i + 1], sections[i]] = [sections[i], sections[i + 1]];
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete section",
+  });
+  if (sections.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one section";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (app.config.inputSections.length <= 1) return;
+      const i = app.config.inputSections.indexOf(section);
+      if (i === -1) return;
+      app.config.inputSections.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const optionsList = el("div", { class: "asb-edit-options" });
+  section.options.forEach((option) => {
+    optionsList.append(renderOptionEditorRow(section, option));
+  });
+
+  const addOptionBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Add option" });
+  addOptionBtn.addEventListener("click", () => {
+    section.options.push({ label: "New Option", detail: "" });
+    persistEdit();
+    renderEditView();
+  });
+
+  const row = el(
+    "article",
+    { class: "asb-edit-row asb-edit-section-row", dataset: { section: section.id } },
+    [
+      el("div", { class: "asb-edit-row-head" }, [
+        el("label", { class: "asb-sr-only", for: titleId, text: "Section title" }),
+        titleInput,
+        el("div", { class: "asb-edit-row-actions" }, [upBtn, downBtn, deleteBtn]),
+      ]),
+      el("span", { class: "asb-edit-mini-label", text: "options" }),
+      optionsList,
+      el("div", { class: "asb-edit-section-actions" }, [addOptionBtn]),
+    ]
+  );
+
+  // Seed inline label-warning state for this section's options.
+  refreshOptionLabelWarnings(section, row);
+  return row;
+}
+
+function renderOptionEditorRow(section, option) {
+  const labelInput = el("input", {
+    type: "text",
+    class: "asb-edit-input asb-edit-option-label-input",
+    value: option.label,
+    "aria-label": "Option label",
+  });
+  const detailInput = el("textarea", {
+    class: "asb-edit-textarea asb-edit-option-detail-input",
+    rows: 2,
+    value: option.detail || "",
+    "aria-label": "Option detail",
+  });
+  const warning = el("p", { class: "asb-edit-field-warning", role: "note", hidden: true });
+
+  labelInput.addEventListener("input", () => {
+    option.label = labelInput.value;
+    persistEdit();
+    // Recompute warnings across this section (a change may resolve/create dups).
+    refreshOptionLabelWarnings(section);
+  });
+  detailInput.addEventListener("input", () => {
+    option.detail = detailInput.value;
+    persistEdit();
+  });
+
+  const deleteBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Delete option" });
+  if (section.options.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one option";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (section.options.length <= 1) return;
+      const i = section.options.indexOf(option);
+      if (i === -1) return;
+      section.options.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  return el("div", { class: "asb-edit-option-row" }, [
+    el("div", { class: "asb-edit-option-inputs" }, [
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("span", { class: "asb-edit-mini-label", text: "label" }),
+        labelInput,
+        warning,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("span", { class: "asb-edit-mini-label", text: "detail" }),
+        detailInput,
+      ]),
+    ]),
+    el("div", { class: "asb-edit-row-actions" }, [deleteBtn]),
+  ]);
+}
+
+// Recompute the empty/duplicate-label warning state for one section's option
+// rows, without rebuilding inputs (preserves focus/caret). Inline feedback only:
+// never blocks typing or saveDraft. Export's validateConfig still hard-blocks.
+function refreshOptionLabelWarnings(section, scope) {
+  const root =
+    scope ||
+    (els.editView &&
+      els.editView.querySelector(`.asb-edit-section-row[data-section="${cssEscape(section.id)}"]`));
+  if (!root) return;
+
+  // Count occurrences of each non-empty, trimmed label within this section.
+  const counts = new Map();
+  for (const opt of section.options) {
+    const k = (opt.label || "").trim();
+    if (k === "") continue;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+
+  const rows = root.querySelectorAll(".asb-edit-option-row");
+  rows.forEach((rowNode) => {
+    const input = rowNode.querySelector(".asb-edit-option-label-input");
+    const warning = rowNode.querySelector(".asb-edit-field-warning");
+    if (!input || !warning) return;
+    const trimmed = (input.value || "").trim();
+    const isEmpty = trimmed === "";
+    const isDup = !isEmpty && (counts.get(trimmed) || 0) > 1;
+    if (isEmpty || isDup) {
+      input.setAttribute("aria-invalid", "true");
+      warning.textContent = isEmpty
+        ? "Label can't be empty — fix before exporting"
+        : "Duplicate label in this section — fix before exporting";
+      warning.hidden = false;
+    } else {
+      input.removeAttribute("aria-invalid");
+      warning.textContent = "";
+      warning.hidden = true;
+    }
+  });
+}
+
+// --- Assembler prompt editor ---
+function renderAssemblerEditor() {
+  const textarea = el("textarea", {
+    id: "edit-assembler-prompt",
+    class: "asb-edit-textarea",
+    rows: 8,
+    value: app.config.assemblerPrompt || "",
+    "aria-label": "Assembler prompt",
+  });
+  textarea.addEventListener("input", () => {
+    app.config.assemblerPrompt = textarea.value;
+    persistEdit();
+  });
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Assembler prompt" }),
+    el("label", { class: "asb-sr-only", for: "edit-assembler-prompt", text: "Assembler prompt" }),
+    textarea,
+  ]);
+}
+
+// --- Output contract editor ---
+function renderOutputContractEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const fields = app.config.outputContract;
+  fields.forEach((field) => {
+    list.append(renderFieldEditorRow(field));
+  });
+
+  const addBtn = el("button", { type: "button", class: "asb-btn", text: "Add field" });
+  addBtn.addEventListener("click", () => {
+    app.config.outputContract.push({ key: uniqueFieldKey(), label: "New Field", description: "" });
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Output contract" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
+}
+
+function renderFieldEditorRow(field) {
+  const fields = app.config.outputContract;
+  const keyId = `edit-field-key-${field.key}`;
+  const labelId = `edit-field-label-${field.key}`;
+  const descId = `edit-field-desc-${field.key}`;
+
+  const keyInput = el("input", {
+    type: "text",
+    id: keyId,
+    class: "asb-edit-input",
+    value: field.key,
+    "aria-label": "Field key",
+  });
+  keyInput.addEventListener("input", () => {
+    field.key = keyInput.value;
+    persistEdit();
+  });
+
+  const labelInput = el("input", {
+    type: "text",
+    id: labelId,
+    class: "asb-edit-input",
+    value: field.label,
+    "aria-label": "Field label",
+  });
+  labelInput.addEventListener("input", () => {
+    field.label = labelInput.value;
+    persistEdit();
+  });
+
+  const descInput = el("input", {
+    type: "text",
+    id: descId,
+    class: "asb-edit-input",
+    value: field.description || "",
+    "aria-label": "Field description",
+  });
+  descInput.addEventListener("input", () => {
+    field.description = descInput.value;
+    persistEdit();
+  });
+
+  const deleteBtn = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Delete" });
+  if (fields.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one output field";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (app.config.outputContract.length <= 1) return;
+      const i = app.config.outputContract.indexOf(field);
+      if (i === -1) return;
+      app.config.outputContract.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  return el("article", { class: "asb-edit-row asb-edit-field-row", dataset: { key: field.key } }, [
+    el("div", { class: "asb-edit-field-inputs" }, [
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: keyId, text: "Field key" }),
+        el("span", { class: "asb-edit-mini-label", text: "key" }),
+        keyInput,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: labelId, text: "Field label" }),
+        el("span", { class: "asb-edit-mini-label", text: "label" }),
+        labelInput,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: descId, text: "Field description" }),
+        el("span", { class: "asb-edit-mini-label", text: "description" }),
+        descInput,
+      ]),
+    ]),
+    el("div", { class: "asb-edit-row-actions" }, [deleteBtn]),
+  ]);
+}
+
+// --- Global guardrails editor ---
+function renderGuardrailsEditor() {
+  const guardrails = el("textarea", {
+    id: "edit-guardrails",
+    class: "asb-edit-textarea",
+    rows: 8,
+    value: app.config.globalGuardrails || "",
+    "aria-label": "Global guardrails",
+  });
+  guardrails.addEventListener("input", () => {
+    app.config.globalGuardrails = guardrails.value;
+    persistEdit();
+  });
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Global guardrails" }),
+    el("label", { class: "asb-sr-only", for: "edit-guardrails", text: "Global guardrails" }),
+    guardrails,
+  ]);
+}
+
+// --- Config bar actions ---
+function handleExportConfig() {
+  const result = validateConfig(app.config);
+  if (!result.ok) {
+    showBanner(`Cannot export — invalid config: ${result.errors.join("; ")}`);
+    toast("Export blocked: config is invalid");
+    return;
+  }
+  const json = JSON.stringify(app.config, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = el("a", { href: url, download: "prompt-library.json" });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  toast("Exported prompt-library.json");
+}
+
+function handleImportConfig(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    // Reset the input so re-importing the same file fires `change` again.
+    input.value = "";
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result));
+    } catch {
+      showBanner("Import failed — file is not valid JSON");
+      toast("Import failed: invalid JSON");
+      return;
+    }
+    const result = validateConfig(parsed);
+    if (!result.ok) {
+      showBanner(`Import failed — invalid config: ${result.errors.join("; ")}`);
+      toast("Import failed: config is invalid");
+      return;
+    }
+    app.config = parsed;
+    saveDraft();
+    render();
+    toast("Config imported");
+  };
+  reader.onerror = () => {
+    input.value = "";
+    showBanner("Import failed — could not read file");
+    toast("Import failed: could not read file");
+  };
+  reader.readAsText(file);
 }
 
 // --- Render: shell + mode toggle ---
