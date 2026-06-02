@@ -337,7 +337,7 @@ async function handleAssemble(button) {
         rawBox.hidden = true;
         rawBox.replaceChildren();
       }
-      applyParsedToFields(data.parsed);
+      applyParsedToFields(data.parsed, { clearMissing: true });
     } else {
       // Couldn't parse into fields: show raw output with a visible notice.
       if (rawBox) {
@@ -364,12 +364,18 @@ async function handleAssemble(button) {
   }
 }
 
-// Fill field value boxes + runtime for keys present in parsed; leave others untouched.
-function applyParsedToFields(parsed) {
+// Fill field value boxes + runtime from parsed. With { clearMissing: true } (full
+// assemble) every outputContract field is set to its parsed value or cleared to ""
+// when absent; otherwise keys missing from parsed are left untouched.
+function applyParsedToFields(parsed, { clearMissing = false } = {}) {
   for (const field of app.config.outputContract) {
-    if (!(field.key in parsed)) continue;
-    const raw = parsed[field.key];
-    const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+    const present = field.key in parsed;
+    if (!present && !clearMissing) continue;
+    let text = "";
+    if (present) {
+      const raw = parsed[field.key];
+      text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+    }
     app.runtime.finalFields[field.key] = text;
     const box = document.querySelector(`.field[data-key="${cssEscape(field.key)}"] .field-value`);
     if (box) box.value = text;
@@ -411,6 +417,10 @@ async function handleReroll(field, refs) {
 }
 
 async function copyText(text) {
+  if (!text || text.trim() === "") {
+    toast("Nothing to copy");
+    return;
+  }
   try {
     await navigator.clipboard.writeText(text);
     toast("Copied to clipboard");
@@ -433,6 +443,10 @@ function handleExportBrief() {
   for (const field of app.config.outputContract) {
     const value = app.runtime.finalFields[field.key];
     if (value && value.trim() !== "") markdown += `# ${field.label}\n\n${value}\n\n`;
+  }
+  if (markdown.trim() === "") {
+    toast("Nothing to export yet");
+    return;
   }
   const blob = new Blob([markdown], { type: "text/markdown" });
   const url = URL.createObjectURL(blob);
