@@ -51,6 +51,7 @@ const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -125,6 +126,6 @@ server.listen(port, host, () => {
   const mode = process.env.ANTHROPIC_API_KEY
     ? `Claude (${process.env.CLAUDE_MODEL || "claude-sonnet-4-6"})`
     : "Demo (no ANTHROPIC_API_KEY)";
-  console.log(`Persona Foundry running at http://${host}:${port}`);
+  console.log(`Ad Script Builder running at http://${host}:${port}`);
   console.log(`API mode: ${mode}`);
 });

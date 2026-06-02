@@ -1,573 +1,1014 @@
-const els = {
-  personaGrid: document.querySelector("#personaGrid"),
-  personaLens: document.querySelector("#personaLens"),
-  angleOptions: document.querySelector("#angleOptions"),
-  stageOptions: document.querySelector("#stageOptions"),
-  formatOptions: document.querySelector("#formatOptions"),
-  hookOptions: document.querySelector("#hookOptions"),
-  referenceList: document.querySelector("#referenceList"),
-  decisionRail: document.querySelector("#decisionRail"),
-  completionScore: document.querySelector("#completionScore"),
-  apiStatus: document.querySelector("#apiStatus"),
-  talentInput: document.querySelector("#talentInput"),
-  productionNote: document.querySelector("#productionNote"),
-  promptSelect: document.querySelector("#promptSelect"),
-  promptText: document.querySelector("#promptText"),
-  promptResult: document.querySelector("#promptResult"),
-  generationState: document.querySelector("#generationState"),
-  overlayOutput: document.querySelector("#overlayOutput"),
-  hookOutput: document.querySelector("#hookOutput"),
-  scriptOutput: document.querySelector("#scriptOutput"),
-  scenarioOutput: document.querySelector("#scenarioOutput"),
-  ctaOutput: document.querySelector("#ctaOutput"),
-  landingOutput: document.querySelector("#landingOutput"),
-  toast: document.querySelector("#toast")
-};
+import { validateConfig, mergeDraft, assemblerOf, DEFAULT_CONFIG } from "./lib/config.mjs";
 
+const DRAFT_KEY = "asb.draft";
+
+// Central application state. config = effective config (shipped + draft merge);
+// shipped = pristine shipped config (for dirty-check + revert); runtime = transient
+// generation state that is NEVER persisted to localStorage.
 const app = {
-  seeds: null,
-  prompts: null,
-  mode: "flow",
-  promptStepId: "full_ad",
-  promptOverrides: {},
-  latestPromptResult: {},
-  selected: {
-    personaId: "stoic_provider",
-    angleId: "reframing_pride",
-    stageId: "problem-aware",
-    formatId: "direct_to_camera",
-    hookFrameworkId: "identity_reframe",
-    talent: "",
-    productionNote: ""
-  },
-  outputs: {}
+  config: null,
+  shipped: null,
+  runtime: { brief: "", outputs: {}, finalFields: {} },
+  mode: "build",
 };
 
-const recommended = {
-  worn_out_caretaker: {
-    angleId: "identity_shift",
-    stageId: "problem-aware",
-    formatId: "conversation_skit",
-    hookFrameworkId: "identity_reframe"
-  },
-  stoic_provider: {
-    angleId: "reframing_pride",
-    stageId: "problem-aware",
-    formatId: "direct_to_camera",
-    hookFrameworkId: "identity_reframe"
-  },
-  denied_fighter: {
-    angleId: "righteous_anger",
-    stageId: "ready-to-act",
-    formatId: "split_screen_authority",
-    hookFrameworkId: "denial_interrupt"
-  },
-  family_researcher: {
-    angleId: "dont_wait",
-    stageId: "solution-aware",
-    formatId: "native_vlog",
-    hookFrameworkId: "loved_one_assist"
-  }
+// --- DOM refs ---
+const els = {
+  banner: document.querySelector("#banner"),
+  dirtyIndicator: document.querySelector("#dirty-indicator"),
+  buildView: document.querySelector("#build-view"),
+  editView: document.querySelector("#edit-view"),
+  modeToggle: document.querySelector("#mode-toggle"),
 };
 
-function escapeHtml(value = "") {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+// --- Banner helpers ---
+function showBanner(message) {
+  if (!els.banner) return;
+  els.banner.textContent = message;
+  els.banner.hidden = false;
 }
 
-function byId(list, id) {
-  return list.find((item) => item.id === id) ?? list[0];
-}
+// --- Persistence + state helpers (implemented now, used by later tasks) ---
 
-function currentContext() {
-  const persona = byId(app.seeds.personas, app.selected.personaId);
-  const angle = byId(persona.angles, app.selected.angleId);
-  const awarenessStage = byId(app.seeds.awarenessStages, app.selected.stageId);
-  const format = byId(app.seeds.formats, app.selected.formatId);
-  const hookFramework = byId(app.seeds.hookFrameworks, app.selected.hookFrameworkId);
-  const selectedReferences = app.seeds.examples
-    .filter((example) => example.personaId === persona.id)
-    .slice(0, 4);
-
-  return {
-    persona,
-    angle,
-    awarenessStage,
-    format,
-    hookFramework,
-    talent: app.selected.talent,
-    productionNote: app.selected.productionNote,
-    selectedReferences,
-    currentDraft: app.outputs
-  };
-}
-
-function firstReference() {
-  return currentContext().selectedReferences[0] ?? app.seeds.examples[0];
-}
-
-function localDraft() {
-  const ctx = currentContext();
-  const ref = firstReference();
-  const personaText = ctx.persona.shortName.toLowerCase();
-  const isDenied = ctx.persona.id === "denied_fighter";
-  const isResearcher = ctx.persona.id === "family_researcher";
-  const isCaretaker = ctx.persona.id === "worn_out_caretaker";
-
-  let overlay = ctx.hookFramework.template;
-  let hook = ref.hook;
-  let script = ref.script;
-  let cta = ref.cta;
-  let lpHeadline = "Health Forcing You To Stop Working?";
-  let lpSubHeadline = "See if you may qualify for up to $4,152 every month in disability benefits.";
-
-  if (isDenied) {
-    overlay = "Denied disability benefits?";
-    hook = "If Social Security denied your disability claim, do not let that letter be the end of the road.";
-    lpHeadline = "Was Your Disability Claim Denied?";
-    lpSubHeadline = "Do not give up yet. See if you may qualify to get help with the next step.";
-  }
-
-  if (isResearcher) {
-    overlay = "Helping a loved one apply?";
-    hook = "If your loved one is too exhausted to start, you can help them take the first step.";
-    lpHeadline = "Helping A Loved One Apply?";
-    lpSubHeadline = "Take the stress off them and see if they may qualify for disability benefits.";
-  }
-
-  if (isCaretaker) {
-    overlay = "You cared for others. Now check for you.";
-    hook = "After years of taking care of everyone else, it can feel strange to ask for help yourself.";
-    lpHeadline = "Health Forcing You To Stop?";
-    lpSubHeadline = "You cared for others. Now see if you may qualify for disability benefits.";
-  }
-
-  return {
-    decisionTrace: [
-      ctx.persona.name,
-      ctx.angle.label,
-      ctx.awarenessStage.label,
-      ctx.format.label,
-      ctx.hookFramework.label
-    ],
-    overlay,
-    hook,
-    script,
-    scenario: `${ctx.format.label}: show a ${personaText} moment in a real setting. First frame should make the ${ctx.angle.label.toLowerCase()} angle instantly visible. Talent: ${app.selected.talent || ref.talent || "match the selected persona"}. ${ctx.format.setup}`,
-    cta,
-    lpHeadline,
-    lpSubHeadline,
-    rationale: `Local draft built from ${ref.id}.`,
-    guardrailNotes: ["Use qualified claims.", "Avoid approval guarantees.", "Keep the next action simple."]
-  };
-}
-
-function setLocalDraft() {
-  app.outputs = localDraft();
-  renderOutput("Local draft");
-}
-
-function renderPersonaGrid() {
-  els.personaGrid.innerHTML = app.seeds.personas.map((persona) => `
-    <button class="persona-card ${persona.id === app.selected.personaId ? "is-selected" : ""}" type="button" data-persona="${persona.id}">
-      <span class="persona-badge">${escapeHtml(persona.campaign.toUpperCase())}</span>
-      <h3>${escapeHtml(persona.name)}</h3>
-      <p>${escapeHtml(persona.pressure)}</p>
-    </button>
-  `).join("");
-}
-
-function renderPersonaLens() {
-  const { persona } = currentContext();
-  const cells = [
-    ["Pressure", persona.pressure],
-    ["Barrier", persona.barrier],
-    ["Desire", persona.desire],
-    ["Language", persona.languageCue],
-    ["Avoid", persona.avoid]
-  ];
-
-  els.personaLens.innerHTML = cells.map(([label, text]) => `
-    <div class="lens-cell">
-      <span class="block-label">${escapeHtml(label)}</span>
-      <p>${escapeHtml(text)}</p>
-    </div>
-  `).join("");
-}
-
-function renderAngleOptions() {
-  const { persona } = currentContext();
-  els.angleOptions.innerHTML = persona.angles.map((angle) => `
-    <button class="option-button ${angle.id === app.selected.angleId ? "is-selected" : ""}" type="button" data-angle="${angle.id}">
-      <strong>${escapeHtml(angle.label)}</strong>
-      <span>${escapeHtml(angle.description)}</span>
-    </button>
-  `).join("");
-}
-
-function renderStageOptions() {
-  els.stageOptions.innerHTML = app.seeds.awarenessStages.map((stage) => `
-    <button class="stage-button ${stage.id === app.selected.stageId ? "is-selected" : ""}" type="button" data-stage="${stage.id}">
-      <strong>${escapeHtml(stage.label)}</strong>
-      <span>${escapeHtml(stage.job)}</span>
-    </button>
-  `).join("");
-}
-
-function renderFormatOptions() {
-  els.formatOptions.innerHTML = app.seeds.formats.map((format) => `
-    <button class="format-button ${format.id === app.selected.formatId ? "is-selected" : ""}" type="button" data-format="${format.id}">
-      <strong>${escapeHtml(format.label)}</strong>
-      <span>${escapeHtml(format.bestFor)}</span>
-    </button>
-  `).join("");
-}
-
-function renderHookOptions() {
-  els.hookOptions.innerHTML = app.seeds.hookFrameworks.map((hook) => `
-    <button class="option-button ${hook.id === app.selected.hookFrameworkId ? "is-selected" : ""}" type="button" data-hook="${hook.id}">
-      <strong>${escapeHtml(hook.label)}</strong>
-      <span>${escapeHtml(hook.template)}</span>
-    </button>
-  `).join("");
-}
-
-function renderReferences() {
-  const refs = currentContext().selectedReferences;
-  els.referenceList.innerHTML = refs.map((ref) => `
-    <article class="reference-item">
-      <b>${escapeHtml(ref.date)} | ${escapeHtml(ref.campaign.toUpperCase())}</b>
-      <strong>${escapeHtml(ref.angle)}</strong>
-      <p>${escapeHtml(ref.overlay)}</p>
-    </article>
-  `).join("");
-}
-
-function renderDecisionRail() {
-  const ctx = currentContext();
-  const outputFilled = app.outputs.overlay && app.outputs.script && app.outputs.cta;
-  const nodes = [
-    ["Persona", ctx.persona.name],
-    ["Angle", ctx.angle.label],
-    ["Stage", ctx.awarenessStage.label],
-    ["Format", ctx.format.label],
-    ["Hook", ctx.hookFramework.label],
-    ["Script", app.outputs.script ? "Drafted" : ""],
-    ["Scenario", app.outputs.scenario ? "Drafted" : ""],
-    ["CTA", outputFilled ? "Ready" : ""]
-  ];
-
-  els.completionScore.textContent = `${nodes.filter(([, value]) => value).length}/${nodes.length}`;
-  els.decisionRail.innerHTML = nodes.map(([label, value], index) => `
-    <button class="rail-node ${value ? "is-filled" : ""}" type="button">
-      <span class="rail-index">${index + 1}</span>
-      <span><strong>${escapeHtml(label)}</strong>${escapeHtml(value || "Open")}</span>
-    </button>
-  `).join("");
-}
-
-function renderPromptStudio() {
-  els.promptSelect.innerHTML = app.prompts.steps.map((step) => `
-    <option value="${step.id}" ${step.id === app.promptStepId ? "selected" : ""}>${escapeHtml(step.title)}</option>
-  `).join("");
-
-  const step = byId(app.prompts.steps, app.promptStepId);
-  els.promptText.value = app.promptOverrides[step.id] ?? step.systemPrompt;
-  els.promptResult.textContent = JSON.stringify(app.latestPromptResult, null, 2);
-}
-
-function renderOutput(stateText = null) {
-  if (stateText) {
-    els.generationState.textContent = stateText;
-    els.generationState.classList.remove("is-error", "is-loading");
-  }
-
-  els.overlayOutput.textContent = app.outputs.overlay || "";
-  els.hookOutput.textContent = app.outputs.hook || "";
-  els.scriptOutput.textContent = app.outputs.script || "";
-  els.scenarioOutput.textContent = app.outputs.scenario || "";
-  els.ctaOutput.textContent = app.outputs.cta || "";
-
-  const landing = [
-    app.outputs.lpHeadline ? `LP: ${app.outputs.lpHeadline}` : "",
-    app.outputs.lpSubHeadline || ""
-  ].filter(Boolean).join("\n");
-  els.landingOutput.textContent = landing;
-  renderDecisionRail();
-}
-
-function renderAll() {
-  renderPersonaGrid();
-  renderPersonaLens();
-  renderAngleOptions();
-  renderStageOptions();
-  renderFormatOptions();
-  renderHookOptions();
-  renderReferences();
-  renderPromptStudio();
-  renderOutput();
-}
-
-function applyPersonaDefaults(personaId) {
-  const defaults = recommended[personaId] ?? recommended.stoic_provider;
-  app.selected = {
-    ...app.selected,
-    personaId,
-    ...defaults
-  };
-  const ref = app.seeds.examples.find((example) => example.personaId === personaId);
-  app.selected.talent = ref?.talent ?? "";
-  els.talentInput.value = app.selected.talent;
-}
-
-function setGenerationState(text, kind = "") {
-  els.generationState.textContent = text;
-  els.generationState.classList.toggle("is-loading", kind === "loading");
-  els.generationState.classList.toggle("is-error", kind === "error");
-}
-
-function mergeGenerated(parsed) {
-  if (!parsed || typeof parsed !== "object") return;
-
-  const outputKeys = [
-    "decisionTrace",
-    "overlay",
-    "hook",
-    "script",
-    "scenario",
-    "cta",
-    "lpHeadline",
-    "lpSubHeadline",
-    "rationale",
-    "guardrailNotes"
-  ];
-
-  for (const key of outputKeys) {
-    if (parsed[key] !== undefined && parsed[key] !== "") {
-      if (key === "decisionTrace" || key === "guardrailNotes") {
-        app.outputs[key] = parsed[key];
-      } else {
-        app.outputs[key] = Array.isArray(parsed[key]) ? parsed[key].join("\n") : parsed[key];
-      }
-    }
+// Persist ONLY the config (not runtime) as the saved draft.
+function saveDraft() {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(app.config));
+  } catch {
+    // localStorage may be unavailable (private mode / quota); non-fatal.
   }
 }
 
-async function generate(stepId) {
-  app.promptOverrides[app.promptStepId] = els.promptText.value;
-  const override = app.promptOverrides[stepId];
-  setGenerationState(`Generating ${stepId}...`, "loading");
+function isDirty() {
+  return JSON.stringify(app.config) !== JSON.stringify(app.shipped);
+}
 
-  const state = currentContext();
-  state.currentDraft = app.outputs;
+function revertToShipped() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // ignore storage failures
+  }
+  app.config = structuredClone(app.shipped);
+  render();
+}
+
+// --- Small DOM helpers ---
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key === "dataset") Object.assign(node.dataset, value);
+    else if (key in node) node[key] = value;
+    else node.setAttribute(key, value);
+  }
+  for (const child of [].concat(children)) {
+    if (child == null) continue;
+    node.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+let toastTimer = null;
+function toast(message) {
+  let node = document.querySelector("#toast");
+  if (!node) {
+    node = el("div", { id: "toast", class: "toast", role: "status", "aria-live": "polite" });
+    document.body.append(node);
+  }
+  node.textContent = message;
+  node.classList.add("is-visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => node.classList.remove("is-visible"), 2200);
+}
+
+// --- Pipeline helpers ---
+
+// All non-assembler components, in array order (the pipeline).
+function nonAssemblerComponents() {
+  return app.config.components.filter((c) => !c.isAssembler);
+}
+
+function hasOutput(id) {
+  return typeof app.runtime.outputs[id] === "string" && app.runtime.outputs[id].trim() !== "";
+}
+
+// All components EARLIER in array order than `id` with non-empty output -> {title,text}.
+function outputsBefore(id) {
+  const comps = app.config.components;
+  const idx = comps.findIndex((c) => c.id === id);
+  const result = [];
+  for (let i = 0; i < idx; i++) {
+    const c = comps[i];
+    if (c.isAssembler) continue;
+    if (hasOutput(c.id)) result.push({ title: c.title, text: app.runtime.outputs[c.id] });
+  }
+  return result;
+}
+
+// Every non-assembler component with non-empty output -> {title,text}.
+function allOutputs() {
+  return nonAssemblerComponents()
+    .filter((c) => hasOutput(c.id))
+    .map((c) => ({ title: c.title, text: app.runtime.outputs[c.id] }));
+}
+
+async function callGenerate(payload) {
+  const response = await fetch("/api/generate", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!data || data.ok !== true) {
+    const message = (data && (data.error || data.detail)) || `Request failed (HTTP ${response.status})`;
+    throw new Error(typeof message === "string" ? message : "Request failed");
+  }
+  return data;
+}
+
+// --- Build view rendering ---
+// Rebuilds #build-view from config. ALWAYS seeds values from app.runtime (the source
+// of truth, since every edit writes to runtime first), so re-renders never clobber work.
+function renderBuildView() {
+  const root = els.buildView;
+  if (!root) return;
+  root.replaceChildren();
+
+  // Brief
+  const brief = el("textarea", {
+    id: "brief",
+    class: "asb-brief-input",
+    rows: 5,
+    value: app.runtime.brief || "",
+    "aria-label": "Creative brief",
+  });
+  brief.addEventListener("input", () => {
+    app.runtime.brief = brief.value;
+  });
+  const briefBlock = el("section", { class: "asb-brief" }, [
+    el("label", { class: "asb-block-label", for: "brief", text: "Brief" }),
+    brief,
+  ]);
+
+  // Pipeline of non-assembler components
+  const pipeline = el("section", { id: "pipeline", class: "asb-pipeline" });
+  for (const component of nonAssemblerComponents()) {
+    pipeline.append(renderComponentCard(component));
+  }
+
+  // Final panel (assemble + fields + bulk actions)
+  const fields = el("div", { id: "fields", class: "asb-fields" });
+  for (const field of app.config.outputContract) {
+    fields.append(renderField(field));
+  }
+
+  const assembleBtn = el("button", {
+    type: "button",
+    id: "assemble",
+    class: "asb-btn asb-btn-primary",
+    text: "Assemble full ad",
+  });
+  assembleBtn.addEventListener("click", () => handleAssemble(assembleBtn));
+
+  const assembleRaw = el("div", { id: "assemble-raw", class: "asb-assemble-raw", hidden: true });
+
+  const copyAll = el("button", { type: "button", id: "copy-all", class: "asb-btn", text: "Copy all" });
+  copyAll.addEventListener("click", handleCopyAll);
+
+  const exportBrief = el("button", {
+    type: "button",
+    id: "export-brief",
+    class: "asb-btn",
+    text: "Export brief (.md)",
+  });
+  exportBrief.addEventListener("click", handleExportBrief);
+
+  const finalPanel = el("section", { id: "final-panel", class: "asb-final" }, [
+    el("div", { class: "asb-final-head" }, [
+      el("h2", { class: "asb-block-label", text: "Final ad fields" }),
+      assembleBtn,
+    ]),
+    assembleRaw,
+    fields,
+    el("div", { class: "asb-final-actions" }, [copyAll, exportBrief]),
+  ]);
+
+  root.append(briefBlock, pipeline, finalPanel);
+}
+
+function renderComponentCard(component) {
+  const card = el("article", { class: "component-card", dataset: { id: component.id } });
+
+  const generateBtn = el("button", {
+    type: "button",
+    class: "generate asb-btn asb-btn-primary",
+    text: "Generate",
+  });
+
+  const status = el("div", { class: "asb-card-status", role: "status", "aria-live": "polite", hidden: true });
+
+  const outputId = `output-${component.id}`;
+  const output = el("textarea", {
+    class: "output",
+    id: outputId,
+    rows: 6,
+    value: app.runtime.outputs[component.id] || "",
+    "aria-label": `${component.title} output`,
+  });
+  output.addEventListener("input", () => {
+    app.runtime.outputs[component.id] = output.value;
+  });
+
+  generateBtn.addEventListener("click", () =>
+    handleGenerate(component, { card, generateBtn, status, output })
+  );
+
+  card.append(
+    el("div", { class: "asb-card-head" }, [
+      el("h3", { class: "asb-card-title", text: component.title }),
+      generateBtn,
+    ]),
+    status,
+    el("label", { class: "asb-sr-only", for: outputId, text: `${component.title} output` }),
+    output
+  );
+  return card;
+}
+
+function renderField(field) {
+  const fieldEl = el("div", { class: "field", dataset: { key: field.key } });
+  const valueId = `field-${field.key}`;
+
+  const value = el("textarea", {
+    class: "field-value",
+    id: valueId,
+    rows: 2,
+    value: app.runtime.finalFields[field.key] || "",
+    "aria-label": field.label,
+  });
+  value.addEventListener("input", () => {
+    app.runtime.finalFields[field.key] = value.value;
+  });
+
+  const copyBtn = el("button", { type: "button", class: "copy asb-btn asb-btn-mini", text: "Copy" });
+  copyBtn.addEventListener("click", () => {
+    copyText(app.runtime.finalFields[field.key] || value.value || "");
+  });
+
+  const rerollBtn = el("button", { type: "button", class: "reroll asb-btn asb-btn-mini", text: "Reroll" });
+  rerollBtn.addEventListener("click", () => handleReroll(field, { value, rerollBtn }));
+
+  fieldEl.append(
+    el("div", { class: "field-head" }, [
+      el("label", { class: "field-label", for: valueId, text: field.label }),
+      el("div", { class: "field-actions" }, [copyBtn, rerollBtn]),
+    ]),
+    value
+  );
+  return fieldEl;
+}
+
+// --- Actions ---
+
+async function handleGenerate(component, refs) {
+  const { generateBtn, status, output } = refs;
+  generateBtn.disabled = true;
+  generateBtn.classList.add("is-pending");
+  const prevLabel = generateBtn.textContent;
+  generateBtn.textContent = "Generating…";
+  status.hidden = false;
+  status.classList.remove("is-error");
+  status.replaceChildren(document.createTextNode("Generating…"));
 
   try {
-    const response = await fetch("/api/generate", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json"
+    const data = await callGenerate({
+      system: component.systemPrompt,
+      context: {
+        guardrails: app.config.globalGuardrails,
+        brief: app.runtime.brief,
+        priorOutputs: outputsBefore(component.id),
       },
-      body: JSON.stringify({
-        step: stepId,
-        state,
-        systemPromptOverride: override
-      })
     });
-
-    const payload = await response.json();
-
-    if (!response.ok || !payload.ok) {
-      throw new Error(payload.error || "Generation failed");
-    }
-
-    const parsed = payload.parsed ?? {};
-    app.latestPromptResult = parsed;
-    mergeGenerated(parsed);
-    els.apiStatus.textContent = payload.mode === "demo" ? "Demo mode" : `Claude ${payload.model}`;
-    renderPromptStudio();
-    renderOutput(payload.mode === "demo" ? "Demo draft" : "Claude draft");
+    const text = typeof data.text === "string" ? data.text : "";
+    app.runtime.outputs[component.id] = text;
+    output.value = text;
+    status.hidden = true;
+    status.replaceChildren();
   } catch (error) {
-    setGenerationState(error.message, "error");
-    showToast(error.message);
+    status.hidden = false;
+    status.classList.add("is-error");
+    const retry = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Retry" });
+    retry.addEventListener("click", () => handleGenerate(component, refs));
+    status.replaceChildren(el("span", { text: `Error: ${error.message} ` }), retry);
+  } finally {
+    generateBtn.disabled = false;
+    generateBtn.classList.remove("is-pending");
+    generateBtn.textContent = prevLabel;
   }
 }
 
-function showToast(message) {
-  els.toast.textContent = message;
-  els.toast.classList.add("is-visible");
-  window.clearTimeout(showToast.timer);
-  showToast.timer = window.setTimeout(() => {
-    els.toast.classList.remove("is-visible");
-  }, 2200);
+async function handleAssemble(button) {
+  const assembler = assemblerOf(app.config);
+  if (!assembler) return;
+  const rawBox = document.querySelector("#assemble-raw");
+  button.disabled = true;
+  const prevLabel = button.textContent;
+  button.textContent = "Assembling…";
+
+  try {
+    const data = await callGenerate({
+      system: assembler.systemPrompt,
+      context: {
+        guardrails: app.config.globalGuardrails,
+        brief: app.runtime.brief,
+        priorOutputs: allOutputs(),
+      },
+      fields: app.config.outputContract,
+    });
+
+    if (data.parsed && typeof data.parsed === "object") {
+      if (rawBox) {
+        rawBox.hidden = true;
+        rawBox.replaceChildren();
+      }
+      applyParsedToFields(data.parsed, { clearMissing: true });
+    } else {
+      // Couldn't parse into fields: show raw output with a visible notice.
+      if (rawBox) {
+        rawBox.hidden = false;
+        rawBox.replaceChildren(
+          el("p", { class: "asb-raw-notice", text: "Couldn't parse into fields — showing raw output." }),
+          el("pre", { class: "asb-raw-text", text: typeof data.text === "string" ? data.text : "" })
+        );
+      }
+    }
+  } catch (error) {
+    if (rawBox) {
+      rawBox.hidden = false;
+      const retry = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Retry" });
+      retry.addEventListener("click", () => handleAssemble(button));
+      rawBox.replaceChildren(
+        el("p", { class: "asb-raw-notice is-error", text: `Assemble failed: ${error.message} ` }),
+        retry
+      );
+    }
+  } finally {
+    button.disabled = false;
+    button.textContent = prevLabel;
+  }
 }
 
-function outputText() {
-  const trace = Array.isArray(app.outputs.decisionTrace)
-    ? app.outputs.decisionTrace.join(" -> ")
-    : app.outputs.decisionTrace || "";
-
-  return [
-    `Decision Trace: ${trace}`,
-    "",
-    `Overlay: ${app.outputs.overlay || ""}`,
-    "",
-    `Hook: ${app.outputs.hook || ""}`,
-    "",
-    `Script:\n${app.outputs.script || ""}`,
-    "",
-    `Scenario:\n${app.outputs.scenario || ""}`,
-    "",
-    `CTA: ${app.outputs.cta || ""}`,
-    "",
-    `Landing Page: ${app.outputs.lpHeadline || ""}`,
-    app.outputs.lpSubHeadline || ""
-  ].join("\n");
+// Fill field value boxes + runtime from parsed. With { clearMissing: true } (full
+// assemble) every outputContract field is set to its parsed value or cleared to ""
+// when absent; otherwise keys missing from parsed are left untouched.
+function applyParsedToFields(parsed, { clearMissing = false } = {}) {
+  for (const field of app.config.outputContract) {
+    const present = field.key in parsed;
+    if (!present && !clearMissing) continue;
+    let text = "";
+    if (present) {
+      const raw = parsed[field.key];
+      text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+    }
+    app.runtime.finalFields[field.key] = text;
+    const box = document.querySelector(`.field[data-key="${cssEscape(field.key)}"] .field-value`);
+    if (box) box.value = text;
+  }
 }
 
-function downloadJson() {
-  const payload = {
-    exportedAt: new Date().toISOString(),
-    state: currentContext(),
-    output: app.outputs
-  };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+async function handleReroll(field, refs) {
+  const { value, rerollBtn } = refs;
+  const assembler = assemblerOf(app.config);
+  if (!assembler) return;
+  rerollBtn.disabled = true;
+  const prevLabel = rerollBtn.textContent;
+  rerollBtn.textContent = "…";
+
+  try {
+    const data = await callGenerate({
+      system: assembler.systemPrompt,
+      context: {
+        guardrails: app.config.globalGuardrails,
+        brief: app.runtime.brief,
+        priorOutputs: allOutputs(),
+      },
+      fields: [field],
+    });
+    if (data.parsed && typeof data.parsed === "object" && field.key in data.parsed) {
+      const raw = data.parsed[field.key];
+      const text = typeof raw === "string" ? raw : JSON.stringify(raw, null, 2);
+      app.runtime.finalFields[field.key] = text;
+      value.value = text;
+    } else {
+      toast(`Reroll: no value returned for ${field.label}`);
+    }
+  } catch (error) {
+    toast(`Reroll failed: ${error.message}`);
+  } finally {
+    rerollBtn.disabled = false;
+    rerollBtn.textContent = prevLabel;
+  }
+}
+
+async function copyText(text) {
+  if (!text || text.trim() === "") {
+    toast("Nothing to copy");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied to clipboard");
+  } catch {
+    toast("Copy failed");
+  }
+}
+
+function handleCopyAll() {
+  const parts = [];
+  for (const field of app.config.outputContract) {
+    const value = app.runtime.finalFields[field.key];
+    if (value && value.trim() !== "") parts.push(`${field.label}:\n${value}\n\n`);
+  }
+  copyText(parts.join(""));
+}
+
+function handleExportBrief() {
+  let markdown = "";
+  for (const field of app.config.outputContract) {
+    const value = app.runtime.finalFields[field.key];
+    if (value && value.trim() !== "") markdown += `# ${field.label}\n\n${value}\n\n`;
+  }
+  if (markdown.trim() === "") {
+    toast("Nothing to export yet");
+    return;
+  }
+  const blob = new Blob([markdown], { type: "text/markdown" });
   const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "persona-foundry-ad-package.json";
-  link.click();
+  const anchor = el("a", { href: url, download: "ad-brief.md" });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
   URL.revokeObjectURL(url);
 }
 
-async function copyToClipboard(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const copied = document.execCommand("copy");
-    textarea.remove();
-    return copied;
+// Minimal CSS.escape fallback for attribute selectors built from field keys.
+function cssEscape(value) {
+  if (window.CSS && typeof window.CSS.escape === "function") return window.CSS.escape(value);
+  return String(value).replace(/["\\\]]/g, "\\$&");
+}
+
+// --- Edit-config view rendering ---
+
+// Refresh the dirty banner + persist the current config. Called after every edit.
+function persistEdit() {
+  saveDraft();
+  refreshDirty();
+}
+
+// Update the dedicated dirty indicator without rebuilding any view. This drives
+// ONLY #dirty-indicator and never touches #banner, so transient notices/errors
+// shown via showBanner are never clobbered by dirty-state changes.
+function refreshDirty() {
+  if (!els.dirtyIndicator) return;
+  if (isDirty()) {
+    els.dirtyIndicator.textContent =
+      "Unsaved config changes (draft differs from shipped) — use Export config to save them.";
+    els.dirtyIndicator.hidden = false;
+  } else {
+    els.dirtyIndicator.hidden = true;
+    els.dirtyIndicator.textContent = "";
   }
 }
 
-function bindEvents() {
-  document.body.addEventListener("click", (event) => {
-    const persona = event.target.closest("[data-persona]");
-    const angle = event.target.closest("[data-angle]");
-    const stage = event.target.closest("[data-stage]");
-    const format = event.target.closest("[data-format]");
-    const hook = event.target.closest("[data-hook]");
-    const mode = event.target.closest("[data-mode]");
-    const reroll = event.target.closest("[data-generate-step]");
-
-    if (persona) {
-      applyPersonaDefaults(persona.dataset.persona);
-      setLocalDraft();
-      renderAll();
-    }
-
-    if (angle) {
-      app.selected.angleId = angle.dataset.angle;
-      setLocalDraft();
-      renderAll();
-    }
-
-    if (stage) {
-      app.selected.stageId = stage.dataset.stage;
-      setLocalDraft();
-      renderAll();
-    }
-
-    if (format) {
-      app.selected.formatId = format.dataset.format;
-      setLocalDraft();
-      renderAll();
-    }
-
-    if (hook) {
-      app.selected.hookFrameworkId = hook.dataset.hook;
-      setLocalDraft();
-      renderAll();
-    }
-
-    if (mode) {
-      app.mode = mode.dataset.mode;
-      document.body.dataset.mode = app.mode;
-      document.querySelectorAll("[data-mode]").forEach((button) => {
-        button.classList.toggle("is-active", button.dataset.mode === app.mode);
-      });
-    }
-
-    if (reroll) {
-      generate(reroll.dataset.generateStep);
-    }
-  });
-
-  document.querySelector("#generateFull").addEventListener("click", () => generate("full_ad"));
-  document.querySelector("#generatePersona").addEventListener("click", () => generate("persona"));
-  document.querySelector("#generateAngle").addEventListener("click", () => generate("angle"));
-  document.querySelector("#generateScenario").addEventListener("click", () => generate("scenario"));
-  document.querySelector("#generatePromptStep").addEventListener("click", () => generate(app.promptStepId));
-
-  document.querySelector("#resetPrompt").addEventListener("click", () => {
-    delete app.promptOverrides[app.promptStepId];
-    renderPromptStudio();
-    showToast("Prompt reset");
-  });
-
-  els.promptSelect.addEventListener("change", () => {
-    app.promptOverrides[app.promptStepId] = els.promptText.value;
-    app.promptStepId = els.promptSelect.value;
-    renderPromptStudio();
-  });
-
-  els.promptText.addEventListener("input", () => {
-    app.promptOverrides[app.promptStepId] = els.promptText.value;
-  });
-
-  els.talentInput.addEventListener("input", () => {
-    app.selected.talent = els.talentInput.value;
-    setLocalDraft();
-  });
-
-  els.productionNote.addEventListener("input", () => {
-    app.selected.productionNote = els.productionNote.value;
-  });
-
-  document.querySelector("#copyOutput").addEventListener("click", async () => {
-    const copied = await copyToClipboard(outputText());
-    showToast(copied ? "Output copied" : "Copy blocked");
-  });
-
-  document.querySelector("#exportOutput").addEventListener("click", downloadJson);
+// Build a unique component id from a base, avoiding existing ids.
+function uniqueComponentId() {
+  const used = new Set(app.config.components.map((c) => c.id));
+  let n = 1;
+  while (used.has(`component-${n}`)) n += 1;
+  return `component-${n}`;
 }
 
-async function init() {
-  const [seeds, prompts] = await Promise.all([
-    fetch("/data/creative-seeds.json").then((response) => response.json()),
-    fetch("/data/prompt-library.json").then((response) => response.json())
+// Build a unique field key, avoiding existing keys.
+function uniqueFieldKey() {
+  const used = new Set(app.config.outputContract.map((f) => f.key));
+  let n = 1;
+  while (used.has(`field_${n}`)) n += 1;
+  return `field_${n}`;
+}
+
+function renderEditView() {
+  const root = els.editView;
+  if (!root) return;
+  root.replaceChildren();
+
+  root.append(
+    renderConfigBar(),
+    renderComponentsEditor(),
+    renderSchemaEditor(),
+    renderDefaultsEditor()
+  );
+}
+
+function renderConfigBar() {
+  const exportBtn = el("button", {
+    type: "button",
+    id: "export-config",
+    class: "asb-btn asb-btn-primary",
+    text: "Export config",
+  });
+  exportBtn.addEventListener("click", handleExportConfig);
+
+  const importInput = el("input", {
+    type: "file",
+    id: "import-config",
+    accept: "application/json,.json",
+    class: "asb-sr-only",
+  });
+  importInput.addEventListener("change", handleImportConfig);
+  const importLabel = el("label", {
+    class: "asb-btn",
+    for: "import-config",
+    text: "Import config",
+  });
+
+  const revertBtn = el("button", {
+    type: "button",
+    id: "revert-shipped",
+    class: "asb-btn",
+    text: "Revert to shipped",
+  });
+  revertBtn.addEventListener("click", () => {
+    revertToShipped();
+    toast("Reverted to shipped config");
+  });
+
+  return el("section", { class: "asb-config-bar" }, [
+    el("div", { class: "asb-config-bar-actions" }, [exportBtn, importLabel, importInput, revertBtn]),
+  ]);
+}
+
+function renderComponentsEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const comps = app.config.components;
+  comps.forEach((component, index) => {
+    list.append(renderComponentEditorRow(component, index));
+  });
+
+  const addBtn = el("button", {
+    type: "button",
+    class: "asb-btn",
+    text: "Add component",
+  });
+  addBtn.addEventListener("click", () => {
+    const assemblerIndex = app.config.components.findIndex((c) => c.isAssembler);
+    const newComponent = { id: uniqueComponentId(), title: "New Component", systemPrompt: "" };
+    const insertAt = assemblerIndex === -1 ? app.config.components.length : assemblerIndex;
+    app.config.components.splice(insertAt, 0, newComponent);
+    persistEdit();
+    renderEditView();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Components" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
+  ]);
+}
+
+function renderComponentEditorRow(component, index) {
+  const comps = app.config.components;
+  const titleId = `edit-comp-title-${component.id}`;
+  const promptId = `edit-comp-prompt-${component.id}`;
+
+  const titleInput = el("input", {
+    type: "text",
+    id: titleId,
+    class: "asb-edit-input",
+    value: component.title,
+    "aria-label": "Component title",
+  });
+  titleInput.addEventListener("input", () => {
+    component.title = titleInput.value;
+    persistEdit();
+  });
+
+  const promptArea = el("textarea", {
+    id: promptId,
+    class: "asb-edit-textarea",
+    rows: 4,
+    value: component.systemPrompt,
+    "aria-label": "Component system prompt",
+  });
+  promptArea.addEventListener("input", () => {
+    component.systemPrompt = promptArea.value;
+    persistEdit();
+  });
+
+  const upBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↑",
+    "aria-label": "Move component up",
+    disabled: index === 0,
+  });
+  upBtn.addEventListener("click", () => {
+    if (index === 0) return;
+    [comps[index - 1], comps[index]] = [comps[index], comps[index - 1]];
+    persistEdit();
+    renderEditView();
+  });
+
+  const downBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "↓",
+    "aria-label": "Move component down",
+    disabled: index === comps.length - 1,
+  });
+  downBtn.addEventListener("click", () => {
+    if (index === comps.length - 1) return;
+    [comps[index + 1], comps[index]] = [comps[index], comps[index + 1]];
+    persistEdit();
+    renderEditView();
+  });
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete",
+  });
+  if (component.isAssembler) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Can't delete the assembler — mark another component as the assembler first";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      const i = app.config.components.indexOf(component);
+      if (i === -1) return;
+      app.config.components.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  const badge = component.isAssembler
+    ? el("span", { class: "asb-edit-badge", text: "Assembler" })
+    : null;
+
+  return el("article", { class: "asb-edit-row", dataset: { id: component.id } }, [
+    el("div", { class: "asb-edit-row-head" }, [
+      el("label", { class: "asb-sr-only", for: titleId, text: "Component title" }),
+      titleInput,
+      badge,
+      el("div", { class: "asb-edit-row-actions" }, [upBtn, downBtn, deleteBtn]),
+    ]),
+    el("label", { class: "asb-sr-only", for: promptId, text: "Component system prompt" }),
+    promptArea,
+  ]);
+}
+
+function renderSchemaEditor() {
+  const list = el("div", { class: "asb-edit-list" });
+  const fields = app.config.outputContract;
+  fields.forEach((field) => {
+    list.append(renderFieldEditorRow(field));
+  });
+
+  const addBtn = el("button", {
+    type: "button",
+    class: "asb-btn",
+    text: "Add field",
+  });
+  addBtn.addEventListener("click", () => {
+    app.config.outputContract.push({ key: uniqueFieldKey(), label: "New Field", description: "" });
+    persistEdit();
+    renderEditView();
+  });
+
+  const section = el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Output schema" }),
+    list,
+    el("div", { class: "asb-edit-section-actions" }, [addBtn]),
   ]);
 
-  app.seeds = seeds;
-  app.prompts = prompts;
-  document.body.dataset.mode = app.mode;
-  applyPersonaDefaults(app.selected.personaId);
-  setLocalDraft();
-  bindEvents();
-  renderAll();
+  // Seed inline key-warning state on initial render of the schema editor.
+  refreshFieldKeyWarnings(section);
+  return section;
 }
 
-init().catch((error) => {
-  setGenerationState(error.message, "error");
-});
+// Recompute the empty/duplicate-key warning state for every field-key input in
+// the schema editor, without rebuilding any inputs (so focus/caret is preserved).
+// `scope` defaults to the live edit view. Inline feedback only — never blocks
+// typing or saveDraft; Export's validateConfig still hard-blocks on these.
+function refreshFieldKeyWarnings(scope) {
+  const root = scope || els.editView;
+  if (!root) return;
+
+  // Count occurrences of each non-empty, trimmed key to detect collisions.
+  const counts = new Map();
+  for (const field of app.config.outputContract) {
+    const k = (field.key || "").trim();
+    if (k === "") continue;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+
+  for (const row of root.querySelectorAll(".asb-edit-field-row")) {
+    const input = row.querySelector(".asb-edit-field-key-input");
+    const warning = row.querySelector(".asb-edit-field-warning");
+    if (!input || !warning) continue;
+    const raw = input.value;
+    const trimmed = raw.trim();
+    const invalid = trimmed === "" || (counts.get(trimmed) || 0) > 1;
+    if (invalid) {
+      input.setAttribute("aria-invalid", "true");
+      warning.textContent = "Duplicate or empty key — fix before exporting";
+      warning.hidden = false;
+    } else {
+      input.removeAttribute("aria-invalid");
+      warning.textContent = "";
+      warning.hidden = true;
+    }
+  }
+}
+
+function renderFieldEditorRow(field) {
+  const fields = app.config.outputContract;
+  const keyId = `edit-field-key-${field.key}`;
+  const labelId = `edit-field-label-${field.key}`;
+  const descId = `edit-field-desc-${field.key}`;
+
+  const keyInput = el("input", {
+    type: "text",
+    id: keyId,
+    class: "asb-edit-input asb-edit-field-key-input",
+    value: field.key,
+    "aria-label": "Field key",
+  });
+  const keyWarning = el("div", {
+    class: "asb-edit-field-warning",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
+  });
+  keyInput.addEventListener("input", () => {
+    field.key = keyInput.value;
+    persistEdit();
+    // Recompute warnings across all rows (this key change may resolve or create
+    // a collision elsewhere) without rebuilding inputs, so focus isn't lost.
+    refreshFieldKeyWarnings();
+  });
+
+  const labelInput = el("input", {
+    type: "text",
+    id: labelId,
+    class: "asb-edit-input",
+    value: field.label,
+    "aria-label": "Field label",
+  });
+  labelInput.addEventListener("input", () => {
+    field.label = labelInput.value;
+    persistEdit();
+  });
+
+  const descInput = el("input", {
+    type: "text",
+    id: descId,
+    class: "asb-edit-input",
+    value: field.description || "",
+    "aria-label": "Field description",
+  });
+  descInput.addEventListener("input", () => {
+    field.description = descInput.value;
+    persistEdit();
+  });
+
+  const deleteBtn = el("button", {
+    type: "button",
+    class: "asb-btn asb-btn-mini",
+    text: "Delete",
+  });
+  if (fields.length <= 1) {
+    deleteBtn.disabled = true;
+    deleteBtn.title = "Keep at least one output field";
+  } else {
+    deleteBtn.addEventListener("click", () => {
+      if (app.config.outputContract.length <= 1) return;
+      const i = app.config.outputContract.indexOf(field);
+      if (i === -1) return;
+      app.config.outputContract.splice(i, 1);
+      persistEdit();
+      renderEditView();
+    });
+  }
+
+  return el("article", { class: "asb-edit-row asb-edit-field-row", dataset: { key: field.key } }, [
+    el("div", { class: "asb-edit-field-inputs" }, [
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: keyId, text: "Field key" }),
+        el("span", { class: "asb-edit-mini-label", text: "key" }),
+        keyInput,
+        keyWarning,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: labelId, text: "Field label" }),
+        el("span", { class: "asb-edit-mini-label", text: "label" }),
+        labelInput,
+      ]),
+      el("div", { class: "asb-edit-field-cell" }, [
+        el("label", { class: "asb-sr-only", for: descId, text: "Field description" }),
+        el("span", { class: "asb-edit-mini-label", text: "description" }),
+        descInput,
+      ]),
+    ]),
+    el("div", { class: "asb-edit-row-actions" }, [deleteBtn]),
+  ]);
+}
+
+function renderDefaultsEditor() {
+  const guardrails = el("textarea", {
+    id: "edit-guardrails",
+    class: "asb-edit-textarea",
+    rows: 6,
+    value: app.config.globalGuardrails || "",
+    "aria-label": "Global guardrails",
+  });
+  guardrails.addEventListener("input", () => {
+    app.config.globalGuardrails = guardrails.value;
+    persistEdit();
+  });
+
+  const starterBrief = el("textarea", {
+    id: "edit-starter-brief",
+    class: "asb-edit-textarea",
+    rows: 6,
+    value: app.config.starterBrief || "",
+    "aria-label": "Starter brief",
+  });
+  starterBrief.addEventListener("input", () => {
+    app.config.starterBrief = starterBrief.value;
+    persistEdit();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Guardrails & brief defaults" }),
+    el("label", { class: "asb-block-label", for: "edit-guardrails", text: "Global guardrails" }),
+    guardrails,
+    el("label", { class: "asb-block-label", for: "edit-starter-brief", text: "Starter brief" }),
+    starterBrief,
+  ]);
+}
+
+// --- Config bar actions ---
+
+function handleExportConfig() {
+  const result = validateConfig(app.config);
+  if (!result.ok) {
+    showBanner(`Cannot export — invalid config: ${result.errors.join("; ")}`);
+    toast("Export blocked: config is invalid");
+    return;
+  }
+  const json = JSON.stringify(app.config, null, 2);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const anchor = el("a", { href: url, download: "prompt-library.json" });
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+  toast("Exported prompt-library.json");
+}
+
+function handleImportConfig(event) {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    // Reset the input so re-importing the same file fires `change` again.
+    input.value = "";
+    let parsed;
+    try {
+      parsed = JSON.parse(String(reader.result));
+    } catch {
+      showBanner("Import failed — file is not valid JSON");
+      toast("Import failed: invalid JSON");
+      return;
+    }
+    const result = validateConfig(parsed);
+    if (!result.ok) {
+      showBanner(`Import failed — invalid config: ${result.errors.join("; ")}`);
+      toast("Import failed: config is invalid");
+      return;
+    }
+    app.config = parsed;
+    saveDraft();
+    render();
+    toast("Config imported");
+  };
+  reader.onerror = () => {
+    input.value = "";
+    showBanner("Import failed — could not read file");
+    toast("Import failed: could not read file");
+  };
+  reader.readAsText(file);
+}
+
+// --- Render: shell + mode toggle ---
+function render() {
+  const isBuild = app.mode === "build";
+
+  if (els.buildView) {
+    els.buildView.hidden = !isBuild;
+    if (isBuild) {
+      renderBuildView();
+    } else {
+      els.buildView.replaceChildren();
+    }
+  }
+  if (els.editView) {
+    els.editView.hidden = isBuild;
+    if (isBuild) {
+      els.editView.replaceChildren();
+    } else {
+      renderEditView();
+    }
+  }
+
+  if (els.modeToggle) {
+    els.modeToggle.textContent = isBuild ? "Switch to Edit" : "Switch to Build";
+  }
+
+  // Surface unsaved-config state via the dedicated dirty indicator when dirty.
+  refreshDirty();
+}
+
+function bindEvents() {
+  if (els.modeToggle) {
+    els.modeToggle.addEventListener("click", () => {
+      app.mode = app.mode === "build" ? "edit" : "build";
+      render();
+    });
+  }
+}
+
+// --- Startup: load shipped config + draft, build state, render ---
+async function init() {
+  let shipped;
+  try {
+    const response = await fetch("/data/prompt-library.json");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    shipped = await response.json();
+  } catch {
+    shipped = structuredClone(DEFAULT_CONFIG);
+    showBanner("Could not load shipped config; using built-in defaults.");
+  }
+
+  // Guard against a malformed shipped file: fall back to built-in defaults.
+  if (!validateConfig(shipped).ok) {
+    shipped = structuredClone(DEFAULT_CONFIG);
+    showBanner("Shipped config invalid — using built-in defaults");
+  }
+
+  // Read any saved draft; tolerate corruption by clearing it.
+  let draft = null;
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (raw) draft = JSON.parse(raw);
+  } catch {
+    try {
+      localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // ignore storage failures
+    }
+    showBanner("Saved draft was corrupted and has been cleared");
+    draft = null;
+  }
+
+  app.shipped = shipped;
+
+  // Merge the draft, but discard it if the result fails validation (corrupt or
+  // hand-edited draft). Leave the draft key in place so the user can fix it.
+  let candidate = draft ? mergeDraft(shipped, draft) : structuredClone(shipped);
+  if (draft && !validateConfig(candidate).ok) {
+    candidate = structuredClone(shipped);
+    showBanner("Saved draft was invalid and has been ignored");
+  }
+  app.config = candidate;
+  app.runtime = {
+    brief: app.config.starterBrief || "",
+    outputs: {}, // componentId -> generated text
+    finalFields: {}, // fieldKey -> value
+  };
+  app.mode = "build";
+
+  bindEvents();
+  render();
+}
+
+init();
