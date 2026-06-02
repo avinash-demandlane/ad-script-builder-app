@@ -191,10 +191,18 @@ export function validateConfig(cfg) {
       if (!s || typeof s.title !== "string" || !s.title) errors.push(`inputSections[${i}] missing title`);
       const opts = s && Array.isArray(s.options) ? s.options : null;
       if (!opts || opts.length === 0) errors.push(`inputSections[${i}] (${s && s.id}) must have a non-empty options array`);
-      else opts.forEach((o, j) => {
-        if (!o || typeof o.label !== "string" || !o.label) errors.push(`inputSections[${i}].options[${j}] missing label`);
-        if (!o || typeof o.detail !== "string" || !o.detail) errors.push(`inputSections[${i}].options[${j}] missing detail`);
-      });
+      else {
+        const labels = new Set();
+        opts.forEach((o, j) => {
+          if (!o || typeof o.label !== "string" || !o.label) errors.push(`inputSections[${i}].options[${j}] missing label`);
+          else {
+            const label = o.label.trim();
+            if (labels.has(label)) errors.push(`inputSections[${i}] (${s.id}) has duplicate option label: ${o.label}`);
+            else labels.add(label);
+          }
+          if (!o || typeof o.detail !== "string" || !o.detail) errors.push(`inputSections[${i}].options[${j}] missing detail`);
+        });
+      }
     });
   }
   const fields = Array.isArray(cfg.outputContract) ? cfg.outputContract : null;

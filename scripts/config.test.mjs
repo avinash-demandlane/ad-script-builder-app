@@ -7,6 +7,10 @@ test("DEFAULT_CONFIG is valid", () => assert.equal(validateConfig(DEFAULT_CONFIG
 test("rejects empty inputSections", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, inputSections: [] }).ok, false));
 test("rejects a section with no options", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, inputSections: [{ id: "x", title: "X", options: [] }] }).ok, false));
 test("rejects an option missing label or detail", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, inputSections: [{ id: "x", title: "X", options: [{ label: "L" }] }] }).ok, false));
+test("rejects duplicate option labels within a section", () => {
+  const cfg = { ...DEFAULT_CONFIG, inputSections: [{ id: "x", title: "X", options: [{ label: "A", detail: "d" }, { label: "A", detail: "e" }] }] };
+  assert.equal(validateConfig(cfg).ok, false);
+});
 test("rejects duplicate section ids", () => { const s = { id: "dup", title: "D", options: [{ label: "a", detail: "b" }] }; assert.equal(validateConfig({ ...DEFAULT_CONFIG, inputSections: [s, s] }).ok, false); });
 test("rejects missing assemblerPrompt", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, assemblerPrompt: "" }).ok, false));
 test("rejects empty outputContract", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, outputContract: [] }).ok, false));
