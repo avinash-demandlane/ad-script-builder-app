@@ -51,6 +51,23 @@ The config (`public/data/prompt-library.json`) has this shape:
    field keys, rendered as the finished ad package. Each field supports **copy**
    and **reroll** (regenerate just that field), plus **copy all** and **export brief** (.md).
 
+### Hooks
+
+In the Generate view, switch the **Full Ad | Hooks** sub-toggle to **Hooks** to
+generate a batch of short image-ad hooks instead of a full script package.
+
+1. Pick your inputs — **Persona**, **Angle**, and **Marketing Legend** — and write
+   the **description** of the audience/segment you're targeting.
+2. Click **Generate Hooks**. The app sends a no-`fields` call to `/api/generate`,
+   so the relay returns free-form text rather than a structured object.
+3. You get a batch of short hooks, each calling out the audience/segment from your
+   description.
+
+Each hook has a **Copy** button, and the batch supports **Copy all**, **Export
+(.md)**, **Generate more** (appends another batch to the current list), and
+**Clear**. The hook prompt and the number of hooks per batch are editable in
+Edit-config as `hookPrompt` and `hookCount`.
+
 ### Edit-config mode
 
 Manage the whole config without touching code:
@@ -87,7 +104,7 @@ as the in-code fallback; a test enforces they stay in sync.
 npm run dev      # local dev server with auto .env.local load
 npm test         # node --test (config validation + sync + relay tests)
 npm run check    # validate public/data/prompt-library.json against validateConfig
-npm run smoke    # POST one full-ad Generate call to /api/generate (needs dev server)
+npm run smoke    # POST full-ad + hooks Generate calls to /api/generate (needs dev server)
 ```
 
 ## Architecture

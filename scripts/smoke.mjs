@@ -4,18 +4,22 @@
 //   npm run dev          # in one terminal
 //   npm run smoke        # in another
 //
-// Makes ONE POST simulating a full-ad generation: the assembler call sends a
-// system prompt, guardrails + brief + prior dropdown selections (priorOutputs),
-// and the output-contract fields. Expects ok + a parsed object keyed by field.
+// Makes TWO POSTs against the relay:
+//   1. full-ad assemble — sends a system prompt, guardrails + brief + prior
+//      dropdown selections (priorOutputs), and the output-contract fields.
+//      Expects ok + a parsed object keyed by field.
+//   2. hooks — a no-`fields` call that returns free-form text (the image-ad
+//      Hooks generator). Expects ok + a string text payload.
 //
-// Reports mode/model/usage. Exits non-zero on any malformed or unreachable
-// response. Passes in demo mode (no ANTHROPIC_API_KEY): parsed becomes
-// { hook: "[demo] Hook", script: "[demo] Script" }.
+// Reports mode/model/usage for each. Exits non-zero on any malformed or
+// unreachable response. Both checks pass in demo mode (no ANTHROPIC_API_KEY):
+// the full-ad parsed becomes { hook: "[demo] Hook", script: "[demo] Script" }
+// and the hooks call returns a single "[demo]" line of text.
 
 const base = process.env.SMOKE_BASE_URL || "http://127.0.0.1:4173";
 const endpoint = `${base}/api/generate`;
 
-const body = {
+const fullAdBody = {
   system: "Assemble",
   context: {
     guardrails: "g",
@@ -31,7 +35,16 @@ const body = {
   ],
 };
 
-async function main() {
+const hooksBody = {
+  system: "Generate hooks",
+  context: {
+    guardrails: "g",
+    brief: "over 50 denied disability",
+    priorOutputs: [{ title: "Persona", text: "Denied Fighter — x" }],
+  },
+};
+
+async function post(body) {
   const started = Date.now();
   let response;
   try {
@@ -69,6 +82,12 @@ async function main() {
     process.exit(1);
   }
 
+  return payload;
+}
+
+async function checkFullAd() {
+  const payload = await post(fullAdBody);
+
   const parsed = payload.parsed;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     console.error(`✗ expected payload.parsed to be an object, got ${parsed === null ? "null" : Array.isArray(parsed) ? "array" : typeof parsed}`);
@@ -82,8 +101,24 @@ async function main() {
     }
   }
   console.log(`  parsed keys: ${Object.keys(parsed).join(", ")}`);
+  console.log(`✓ full-ad — ok with parsed hook + script in ${payload.mode === "claude" ? "Claude" : "demo"} mode.`);
+}
 
-  console.log("\n✓ Generate returned ok with parsed hook + script in", payload.mode === "claude" ? "Claude mode." : "demo mode.");
+async function checkHooks() {
+  const payload = await post(hooksBody);
+
+  if (typeof payload.text !== "string") {
+    console.error(`✗ expected payload.text to be a string, got ${typeof payload.text}`);
+    process.exit(1);
+  }
+  console.log(`  text: ${payload.text.length} chars`);
+  console.log(`✓ hooks — ok with text payload in ${payload.mode === "claude" ? "Claude" : "demo"} mode.`);
+}
+
+async function main() {
+  await checkFullAd();
+  await checkHooks();
+  console.log("\n✓ All smoke checks passed.");
 }
 
 main().catch((error) => {
