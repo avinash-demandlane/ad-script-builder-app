@@ -107,8 +107,8 @@ async function checkFullAd() {
 async function checkHooks() {
   const payload = await post(hooksBody);
 
-  if (typeof payload.text !== "string") {
-    console.error(`✗ expected payload.text to be a string, got ${typeof payload.text}`);
+  if (typeof payload.text !== "string" || payload.text.length === 0) {
+    console.error(`✗ expected payload.text to be a non-empty string, got ${typeof payload.text} (len ${payload.text && payload.text.length})`);
     process.exit(1);
   }
   console.log(`  text: ${payload.text.length} chars`);
