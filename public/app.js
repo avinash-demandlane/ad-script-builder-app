@@ -707,6 +707,7 @@ function renderEditView() {
     renderConfigBar(),
     renderSectionsEditor(),
     renderAssemblerEditor(),
+    renderHookEditor(),
     renderOutputContractEditor(),
     renderGuardrailsEditor()
   );
@@ -991,6 +992,45 @@ function renderAssemblerEditor() {
     el("h2", { class: "asb-block-label", text: "Assembler prompt" }),
     el("label", { class: "asb-sr-only", for: "edit-assembler-prompt", text: "Assembler prompt" }),
     textarea,
+  ]);
+}
+
+// --- Hook prompt + hooks-per-batch editor ---
+function renderHookEditor() {
+  const promptTextarea = el("textarea", {
+    id: "edit-hook-prompt",
+    class: "asb-edit-textarea",
+    rows: 8,
+    value: app.config.hookPrompt || "",
+    "aria-label": "Hook prompt (image-ad hooks generator)",
+  });
+  promptTextarea.addEventListener("input", () => {
+    app.config.hookPrompt = promptTextarea.value;
+    persistEdit();
+  });
+
+  const countInput = el("input", {
+    type: "number",
+    min: "1",
+    id: "edit-hook-count",
+    class: "asb-edit-input",
+    value: app.config.hookCount ?? 10,
+    "aria-label": "Hooks per batch",
+  });
+  countInput.addEventListener("input", () => {
+    const n = parseInt(countInput.value, 10);
+    app.config.hookCount = Number.isFinite(n) && n >= 1 ? n : undefined;
+    persistEdit();
+  });
+
+  return el("section", { class: "asb-edit-section" }, [
+    el("h2", { class: "asb-block-label", text: "Hook prompt (image-ad hooks generator)" }),
+    el("label", { class: "asb-sr-only", for: "edit-hook-prompt", text: "Hook prompt (image-ad hooks generator)" }),
+    promptTextarea,
+    el("div", { class: "asb-edit-field-cell" }, [
+      el("label", { class: "asb-edit-mini-label", for: "edit-hook-count", text: "Hooks per batch" }),
+      countInput,
+    ]),
   ]);
 }
 
