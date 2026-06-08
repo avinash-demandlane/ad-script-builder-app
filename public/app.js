@@ -123,6 +123,44 @@ function selectionPriorOutputs() {
   });
 }
 
+// --- Hooks helpers ---
+
+// priorOutputs ({title,text}) from ONLY the currently-selected dropdowns (hooks
+// generation tolerates partial selection, unlike full-ad assembly).
+function selectedPriorOutputs() {
+  return app.config.inputSections
+    .filter((s) => app.runtime.selections[s.id])
+    .map((s) => {
+      const label = app.runtime.selections[s.id];
+      const opt = (s.options || []).find((o) => o.label === label);
+      return { title: s.title, text: label + (opt && opt.detail ? " — " + opt.detail : "") };
+    });
+}
+
+// Hooks can generate when persona is chosen (if a persona section exists), else
+// when any one section is selected.
+function hooksReady() {
+  if (app.config.inputSections.some((s) => s.id === "persona")) return !!app.runtime.selections.persona;
+  return app.config.inputSections.some((s) => app.runtime.selections[s.id]);
+}
+
+// Parse free-form model text into a clean, de-duplicated list of hooks: split on
+// lines, strip numbering/bullets and wrapping quotes, drop blanks + case-dupes.
+function splitHooks(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^\s*(?:\d+[.)]|[-*•])\s*/, "").replace(/^["“']+|["”']+$/g, "").trim())
+    .filter(Boolean)
+    .filter((l, i, a) => a.findIndex((x) => x.toLowerCase() === l.toLowerCase()) === i);
+}
+
+// Demo-mode stand-in: relay returns a single [demo] line without `fields`, so we
+// synthesize a believable list locally instead.
+function synthesizeDemoHooks(count) {
+  const seg = app.runtime.selections.persona || "Your Audience";
+  return Array.from({ length: count }, (_, i) => `[demo] ${seg}? Hook variant ${i + 1}`);
+}
+
 // --- Build view rendering (Generate mode) ---
 // Rebuilds #build-view from config. ALWAYS seeds values from app.runtime (the source
 // of truth, since every edit writes to runtime first), so re-renders never clobber work.
@@ -198,12 +236,48 @@ function renderBuildView() {
     el("div", { class: "asb-final-actions" }, [copyAll, exportBrief]),
   ]);
 
-  root.append(
-    inputs,
-    notesBlock,
-    el("div", { class: "asb-generate-bar" }, [generateBtn]),
-    genStatus,
-    finalPanel
+  // Output sub-toggle: Full Ad | Hooks. Inputs + notes stay above, always shown.
+  const subToggle = renderOutputSubToggle();
+
+  root.append(inputs, notesBlock, subToggle);
+
+  if (app.runtime.outputTab === "hooks") {
+    const generateHooksBtn = el("button", {
+      type: "button",
+      id: "generate-hooks",
+      class: "asb-btn asb-btn-primary",
+      text: "Generate Hooks",
+    });
+    generateHooksBtn.disabled = !hooksReady();
+    generateHooksBtn.addEventListener("click", () => handleGenerateHooks(generateHooksBtn, { append: false }));
+    root.append(el("div", { class: "asb-generate-bar" }, [generateHooksBtn]), renderHooksPanel());
+  } else {
+    root.append(el("div", { class: "asb-generate-bar" }, [generateBtn]), genStatus, finalPanel);
+  }
+}
+
+// Full Ad | Hooks sub-toggle. Active button reflects app.runtime.outputTab and
+// gets aria-pressed + an active class; clicking re-renders the build view.
+function renderOutputSubToggle() {
+  const makeTab = (tab, label) => {
+    const active = app.runtime.outputTab === tab;
+    const btn = el("button", {
+      type: "button",
+      class: "asb-subtoggle-btn" + (active ? " is-active" : ""),
+      text: label,
+      "aria-pressed": active ? "true" : "false",
+    });
+    btn.addEventListener("click", () => {
+      if (app.runtime.outputTab === tab) return;
+      app.runtime.outputTab = tab;
+      renderBuildView();
+    });
+    return btn;
+  };
+  return el(
+    "div",
+    { id: "output-subtoggle", class: "asb-subtoggle", role: "group", "aria-label": "Output type" },
+    [makeTab("ad", "Full Ad"), makeTab("hooks", "Hooks")]
   );
 }
 
@@ -441,6 +515,137 @@ function handleExportBrief() {
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+// --- Hooks panel + generation ---
+
+// Build #hooks-panel from app.runtime.hooks (source of truth, survives re-render).
+function renderHooksPanel() {
+  const list = el("div", { id: "hooks-list", class: "asb-hooks-list" });
+  if (app.runtime.hooks.length === 0) {
+    list.append(el("p", { class: "asb-hooks-empty", text: "No hooks yet — generate a batch to get started." }));
+  } else {
+    app.runtime.hooks.forEach((hook) => {
+      const copyBtn = el("button", {
+        type: "button",
+        class: "copy asb-btn asb-btn-mini",
+        text: "Copy",
+        "aria-label": `Copy hook: ${hook}`,
+      });
+      copyBtn.addEventListener("click", () => copyText(hook));
+      list.append(
+        el("div", { class: "hook-row" }, [
+          el("span", { class: "hook-text", text: hook }),
+          copyBtn,
+        ])
+      );
+    });
+  }
+
+  const moreBtn = el("button", {
+    type: "button",
+    id: "hooks-more",
+    class: "asb-btn",
+    text: "Generate more",
+  });
+  moreBtn.disabled = !hooksReady();
+  moreBtn.addEventListener("click", () => handleGenerateHooks(moreBtn, { append: true }));
+
+  const copyAllBtn = el("button", { type: "button", id: "hooks-copy-all", class: "asb-btn", text: "Copy all" });
+  copyAllBtn.addEventListener("click", () => {
+    if (app.runtime.hooks.length === 0) {
+      toast("No hooks yet");
+      return;
+    }
+    copyText(app.runtime.hooks.join("\n"));
+  });
+
+  const exportBtn = el("button", { type: "button", id: "hooks-export", class: "asb-btn", text: "Export (.md)" });
+  exportBtn.addEventListener("click", () => {
+    if (app.runtime.hooks.length === 0) {
+      toast("No hooks yet");
+      return;
+    }
+    const markdown = app.runtime.hooks.map((h) => `- ${h}`).join("\n") + "\n";
+    const blob = new Blob([markdown], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const anchor = el("a", { href: url, download: "image-ad-hooks.md" });
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  const clearBtn = el("button", { type: "button", id: "hooks-clear", class: "asb-btn", text: "Clear" });
+  clearBtn.addEventListener("click", () => {
+    app.runtime.hooks = [];
+    renderBuildView();
+  });
+
+  const status = el("div", {
+    id: "hooks-status",
+    class: "asb-card-status",
+    role: "status",
+    "aria-live": "polite",
+    hidden: true,
+  });
+
+  return el("section", { id: "hooks-panel", class: "asb-hooks" }, [
+    el("div", { class: "asb-final-head" }, [el("h2", { class: "asb-block-label", text: "Image-ad hooks" })]),
+    list,
+    el("div", { class: "asb-hooks-actions" }, [moreBtn, copyAllBtn, exportBtn, clearBtn]),
+    status,
+  ]);
+}
+
+// Generate a batch of hooks via the relay (no `fields` → free-form text).
+// append:false replaces the list; append:true merges de-duped new hooks.
+async function handleGenerateHooks(button, { append }) {
+  if (!hooksReady()) return;
+  const status = document.querySelector("#hooks-status");
+  const prevLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Generating…";
+  if (status) {
+    status.hidden = true;
+    status.classList.remove("is-error");
+    status.replaceChildren();
+  }
+
+  const count = app.config.hookCount || 10;
+  const system = app.config.hookPrompt + "\n\nGenerate exactly " + count + " hooks.";
+
+  try {
+    const data = await callGenerate({
+      system,
+      context: {
+        guardrails: app.config.globalGuardrails,
+        brief: app.runtime.notes,
+        priorOutputs: selectedPriorOutputs(),
+      },
+    });
+    const fresh = data.mode === "demo" ? synthesizeDemoHooks(count) : splitHooks(data.text);
+    app.runtime.hooks = append
+      ? [
+          ...app.runtime.hooks,
+          ...fresh.filter((h) => !app.runtime.hooks.some((x) => x.toLowerCase() === h.toLowerCase())),
+        ]
+      : fresh;
+    renderBuildView(); // rebuilds the panel (and button) from runtime.hooks
+  } catch (error) {
+    // Inline error + Retry. renderBuildView did NOT run, so restore in finally.
+    if (status) {
+      status.hidden = false;
+      status.classList.add("is-error");
+      const retry = el("button", { type: "button", class: "asb-btn asb-btn-mini", text: "Retry" });
+      retry.addEventListener("click", () => handleGenerateHooks(button, { append }));
+      status.replaceChildren(el("span", { text: `Error: ${error.message} ` }), retry);
+    }
+  } finally {
+    // Only meaningful on the error path; on success the node was replaced.
+    button.disabled = !hooksReady();
+    button.textContent = prevLabel;
+  }
 }
 
 // Minimal CSS.escape fallback for attribute selectors built from field keys.
@@ -1047,6 +1252,8 @@ async function init() {
     selections: {}, // sectionId -> selected option label
     notes: "", // additional free-text notes
     fields: {}, // outputContract key -> value
+    outputTab: "ad", // "ad" | "hooks" — which sub-panel is active in build view
+    hooks: [], // generated image-ad hook strings (batch list)
   };
   app.mode = "build";
 
