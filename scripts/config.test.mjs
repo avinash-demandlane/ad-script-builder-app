@@ -13,6 +13,17 @@ test("rejects duplicate option labels within a section", () => {
 });
 test("rejects duplicate section ids", () => { const s = { id: "dup", title: "D", options: [{ label: "a", detail: "b" }] }; assert.equal(validateConfig({ ...DEFAULT_CONFIG, inputSections: [s, s] }).ok, false); });
 test("rejects missing assemblerPrompt", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, assemblerPrompt: "" }).ok, false));
+test("rejects missing hookPrompt", () => {
+  assert.equal(validateConfig({ ...DEFAULT_CONFIG, hookPrompt: "" }).ok, false);
+});
+test("rejects non-integer hookCount", () => {
+  assert.equal(validateConfig({ ...DEFAULT_CONFIG, hookCount: 3.5 }).ok, false);
+  assert.equal(validateConfig({ ...DEFAULT_CONFIG, hookCount: 0 }).ok, false);
+});
+test("allows absent hookCount", () => {
+  const { hookCount, ...rest } = DEFAULT_CONFIG;
+  assert.equal(validateConfig(rest).ok, true);
+});
 test("rejects empty outputContract", () => assert.equal(validateConfig({ ...DEFAULT_CONFIG, outputContract: [] }).ok, false));
 test("mergeDraft overlays top-level keys", () => assert.equal(mergeDraft(DEFAULT_CONFIG, { globalGuardrails: "X" }).globalGuardrails, "X"));
 test("prompt-library.json deep-equals DEFAULT_CONFIG", () => assert.deepEqual(JSON.parse(fs.readFileSync("public/data/prompt-library.json", "utf8")), DEFAULT_CONFIG));

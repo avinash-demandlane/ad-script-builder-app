@@ -205,6 +205,18 @@ export const DEFAULT_CONFIG = {
   ],
   assemblerPrompt:
     "You are the lead creative strategist and scriptwriter assembling a complete SSD paid social ad package. Use the current persona, angle, awareness stage, format, hook framework, and source references. Produce every element needed to build the ad: overlay, hook, script, scenario, talent, setup, CTA, landing page headline, landing page sub-headline, and guardrail notes. Keep the thinking structured but do not expose hidden chain-of-thought. Keep all benefit claims qualified and never guarantee approval. Return valid JSON only with keys: decisionTrace, overlay, hook, script, scenario, cta, lpHeadline, lpSubHeadline, rationale, guardrailNotes.\n\nApply the selected Marketing Legend's framework and voice to this ad (see the Marketing Legend input). If \"All legends — blended\" is selected, combine their strengths: Hormozi offers, Gary Vee volume, Brunson story, Kennedy urgency, Schwartz awareness psychology, Godin remarkability, and Deiss value optimization.",
+  hookCount: 10,
+  hookPrompt: `You are an elite direct-response copywriter generating SHORT hooks for IMAGE ADS — the bold overlay headline a scroller reads in under a second.
+
+Rules for EVERY hook:
+- ALWAYS open with or contain an explicit AUDIENCE / SEGMENT CALLOUT drawn from the brief/description and the selected Persona (e.g. "Over 50 and Not Working?", "Denied Disability?"). Never write a generic hook with no callout.
+- Keep it short and punchy — image-overlay length, ideally 12 words or fewer, one idea each.
+- Lead with the concrete dream outcome or specific number from the brief where relevant (e.g. a dollar amount).
+- Apply the selected Marketing Legend's framework and voice (see the Marketing Legend input).
+- Make the SET varied: spread across angles — direct benefit, curiosity gap, denial / second-chance, urgency, and identity reframe — not reworded versions of one idea.
+- Compliance: use qualified language ("may", "up to", "see if you qualify"); never guarantee approval or a specific amount; never imply government or agency affiliation; phrase sensitive attributes as a question to the reader.
+
+Output format: return ONLY the hooks, one per line. No numbering, no bullets, no preamble, no commentary, no quotation marks.`,
   outputContract: [
     { key: "overlay", label: "Overlay", description: "3 to 8 word text overlay." },
     { key: "hook", label: "Hook", description: "Opening spoken hook or dialogue beat." },
@@ -224,6 +236,8 @@ export function validateConfig(cfg) {
   if (!cfg || typeof cfg !== "object") return { ok: false, errors: ["config is not an object"] };
   if (typeof cfg.globalGuardrails !== "string") errors.push("globalGuardrails must be a string");
   if (typeof cfg.assemblerPrompt !== "string" || !cfg.assemblerPrompt) errors.push("assemblerPrompt must be a non-empty string");
+  if (typeof cfg.hookPrompt !== "string" || !cfg.hookPrompt) errors.push("hookPrompt must be a non-empty string");
+  if (cfg.hookCount != null && (!Number.isInteger(cfg.hookCount) || cfg.hookCount <= 0)) errors.push("hookCount must be a positive integer when present");
   const sections = Array.isArray(cfg.inputSections) ? cfg.inputSections : null;
   if (!sections || sections.length === 0) {
     errors.push("inputSections must be a non-empty array");
