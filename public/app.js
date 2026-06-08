@@ -156,9 +156,9 @@ function splitHooks(text) {
 
 // Demo-mode stand-in: relay returns a single [demo] line without `fields`, so we
 // synthesize a believable list locally instead.
-function synthesizeDemoHooks(count) {
+function synthesizeDemoHooks(count, offset = 0) {
   const seg = app.runtime.selections.persona || "Your Audience";
-  return Array.from({ length: count }, (_, i) => `[demo] ${seg}? Hook variant ${i + 1}`);
+  return Array.from({ length: count }, (_, i) => `[demo] ${seg}? Hook variant ${offset + i + 1}`);
 }
 
 // --- Build view rendering (Generate mode) ---
@@ -317,6 +317,10 @@ function renderSectionSelect(section) {
     setHelper(select.value);
     const generateBtn = document.querySelector("#generate-ad");
     if (generateBtn) generateBtn.disabled = !allSectionsSelected();
+    const hooksBtn = document.querySelector("#generate-hooks");
+    if (hooksBtn) hooksBtn.disabled = !hooksReady();
+    const hooksMoreBtn = document.querySelector("#hooks-more");
+    if (hooksMoreBtn) hooksMoreBtn.disabled = !hooksReady();
   });
 
   return el("div", { class: "asb-input-group" }, [
@@ -612,7 +616,7 @@ async function handleGenerateHooks(button, { append }) {
     status.replaceChildren();
   }
 
-  const count = app.config.hookCount || 10;
+  const count = Math.max(1, app.config.hookCount || 10);
   const system = app.config.hookPrompt + "\n\nGenerate exactly " + count + " hooks.";
 
   try {
@@ -624,7 +628,7 @@ async function handleGenerateHooks(button, { append }) {
         priorOutputs: selectedPriorOutputs(),
       },
     });
-    const fresh = data.mode === "demo" ? synthesizeDemoHooks(count) : splitHooks(data.text);
+    const fresh = data.mode === "demo" ? synthesizeDemoHooks(count, append ? app.runtime.hooks.length : 0) : splitHooks(data.text);
     app.runtime.hooks = append
       ? [
           ...app.runtime.hooks,
